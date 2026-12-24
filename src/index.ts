@@ -6,11 +6,36 @@ import {
     showMessage,
 } from "siyuan";
 import {
+    DEFAULT_FORMULA_COLORS,
     DEFAULT_GRAPH_OPTIONS,
-    convertFormulaToTikZ,
+    MAX_FORMULAS,
+    convertFormulasToTikZ,
     invertHexColor,
 } from "./formula";
+import type {StrokeStyle} from "./formula";
 import "./index.scss";
+
+interface FormulaSectionRefs {
+    block: HTMLDivElement;
+    section: HTMLElement;
+    titleElement: HTMLElement;
+    removeButton: HTMLButtonElement;
+    formulaInput: HTMLTextAreaElement;
+    colorInput: HTMLInputElement;
+    colorValue: HTMLElement;
+    strokeStyle: StrokeStyle;
+    strokeButtons: HTMLButtonElement[];
+    showFormulaInput: HTMLInputElement;
+    addRow: HTMLElement;
+    addButton: HTMLButtonElement;
+}
+
+const STROKE_OPTIONS: { value: StrokeStyle; labelKey: string; dashArray: string; }[] = [
+    {value: "solid", labelKey: "strokeStyleSolid", dashArray: ""},
+    {value: "long-dash", labelKey: "strokeStyleLongDash", dashArray: "14 6"},
+    {value: "short-dash", labelKey: "strokeStyleShortDash", dashArray: "7 3"},
+    {value: "mixed-dash", labelKey: "strokeStyleMixedDash", dashArray: "14 6 7 3"},
+];
 
 export default class Formula2TikZGraph extends Plugin {
     declare i18n: Record<string, string>;
@@ -90,74 +115,65 @@ export default class Formula2TikZGraph extends Plugin {
     private openDialog() {
         this.closeDialog();
 
+        const i18n = this.i18n;
         const defaults = DEFAULT_GRAPH_OPTIONS;
         const content = `
 <div class="b3-dialog__content f2t-content">
 <div class="f2t-root">
   <div class="f2t-layout">
     <section class="f2t-panel f2t-panel--controls">
-      <div class="f2t-field">
-        <label class="f2t-label" for="f2t-formula">${this.i18n.formulaLabel}</label>
-        <textarea id="f2t-formula" class="b3-text-field f2t-formula" spellcheck="false" autocomplete="off"
-          placeholder="${this.i18n.formulaPlaceholder}"></textarea>
-      </div>
-      <div class="f2t-message" data-f2t="message" role="status" aria-live="polite"></div>
-      <div class="f2t-options">
+      <div class="f2t-panel-title">${i18n.globalOptionsLabel}</div>
+      <div class="f2t-global-options">
         <div class="f2t-bounds">
           <fieldset class="f2t-fieldset">
-            <legend>${this.i18n.domainLabel}</legend>
+            <legend>${i18n.domainLabel}</legend>
             <div class="f2t-pair">
               <label class="f2t-mini-field">
-                <span>${this.i18n.minLabel}</span>
+                <span>${i18n.minLabel}</span>
                 <input class="b3-text-field f2t-number" type="number" step="any" data-f2t="xMin" value="${defaults.xMin}">
               </label>
               <label class="f2t-mini-field">
-                <span>${this.i18n.maxLabel}</span>
+                <span>${i18n.maxLabel}</span>
                 <input class="b3-text-field f2t-number" type="number" step="any" data-f2t="xMax" value="${defaults.xMax}">
               </label>
             </div>
           </fieldset>
           <fieldset class="f2t-fieldset">
-            <legend>${this.i18n.rangeLabel}</legend>
+            <legend>${i18n.rangeLabel}</legend>
             <div class="f2t-pair">
               <label class="f2t-mini-field">
-                <span>${this.i18n.minLabel}</span>
+                <span>${i18n.minLabel}</span>
                 <input class="b3-text-field f2t-number" type="number" step="any" data-f2t="yMin" value="${defaults.yMin}">
               </label>
               <label class="f2t-mini-field">
-                <span>${this.i18n.maxLabel}</span>
+                <span>${i18n.maxLabel}</span>
                 <input class="b3-text-field f2t-number" type="number" step="any" data-f2t="yMax" value="${defaults.yMax}">
               </label>
             </div>
           </fieldset>
         </div>
-        <div class="f2t-color-row">
-          <label class="f2t-label" for="f2t-color">${this.i18n.lineColorLabel}</label>
-          <input id="f2t-color" class="f2t-color-input" type="color" data-f2t="color" value="${defaults.color}">
-          <code class="f2t-color-value" data-f2t="colorValue">${defaults.color.toUpperCase()}</code>
+        <div class="f2t-global-foot">
+          <div class="f2t-checks f2t-checks--row">
+            <label class="f2t-check">
+              <input type="checkbox" data-f2t="showAxisNumbers" checked>
+              <span>${i18n.showAxisNumbersLabel}</span>
+            </label>
+            <label class="f2t-check">
+              <input type="checkbox" data-f2t="showReferenceLines" checked>
+              <span>${i18n.showReferenceLinesLabel}</span>
+            </label>
+          </div>
           <button type="button" class="b3-button b3-button--outline f2t-dark-color" data-f2t="invertColor"
-            aria-pressed="false" title="${this.i18n.invertColorTip}">${this.i18n.invertColorLabel}</button>
-        </div>
-        <div class="f2t-checks">
-          <label class="f2t-check">
-            <input type="checkbox" data-f2t="showAxisNumbers" checked>
-            <span>${this.i18n.showAxisNumbersLabel}</span>
-          </label>
-          <label class="f2t-check">
-            <input type="checkbox" data-f2t="showReferenceLines" checked>
-            <span>${this.i18n.showReferenceLinesLabel}</span>
-          </label>
-          <label class="f2t-check">
-            <input type="checkbox" data-f2t="showFormula" checked>
-            <span>${this.i18n.showFormulaLabel}</span>
-          </label>
+            aria-pressed="false" title="${i18n.invertColorTip}">${i18n.invertColorLabel}</button>
         </div>
       </div>
+      <div class="f2t-message" data-f2t="message" role="status" aria-live="polite"></div>
+      <div class="f2t-formulas" data-f2t="formulas"></div>
     </section>
     <section class="f2t-panel f2t-panel--output">
       <div class="f2t-output-header">
-        <span class="f2t-label">${this.i18n.outputLabel}</span>
-        <button type="button" class="b3-button b3-button--outline f2t-copy" data-f2t="copy">${this.i18n.copy}</button>
+        <span class="f2t-label">${i18n.outputLabel}</span>
+        <button type="button" class="b3-button b3-button--outline f2t-copy" data-f2t="copy">${i18n.copy}</button>
       </div>
       <pre class="f2t-output" tabindex="0"><code data-f2t="output"></code></pre>
     </section>
@@ -166,7 +182,7 @@ export default class Formula2TikZGraph extends Plugin {
 </div>`;
 
         const dialog = new Dialog({
-            title: this.i18n.dialogTitle,
+            title: i18n.dialogTitle,
             content,
             width: this.isMobile ? "94vw" : "1080px",
             height: this.isMobile ? "86vh" : "760px",
@@ -190,12 +206,9 @@ export default class Formula2TikZGraph extends Plugin {
             }
             return element as T;
         };
-        const formulaInput = root.querySelector<HTMLTextAreaElement>("#f2t-formula");
         const messageElement = query<HTMLElement>("message");
         const outputElement = query<HTMLElement>("output");
         const copyButton = query<HTMLButtonElement>("copy");
-        const colorInput = query<HTMLInputElement>("color");
-        const colorValue = query<HTMLElement>("colorValue");
         const invertColorButton = query<HTMLButtonElement>("invertColor");
         const xMinInput = query<HTMLInputElement>("xMin");
         const xMaxInput = query<HTMLInputElement>("xMax");
@@ -203,9 +216,11 @@ export default class Formula2TikZGraph extends Plugin {
         const yMaxInput = query<HTMLInputElement>("yMax");
         const showAxisNumbersInput = query<HTMLInputElement>("showAxisNumbers");
         const showReferenceLinesInput = query<HTMLInputElement>("showReferenceLines");
-        const showFormulaInput = query<HTMLInputElement>("showFormula");
+        const formulaContainer = query<HTMLElement>("formulas");
 
+        const sections: FormulaSectionRefs[] = [];
         let invertForDarkMode = false;
+        let sectionId = 0;
 
         const setMessage = (text: string, kind?: "error" | "warning" | "hint") => {
             messageElement.textContent = text;
@@ -213,31 +228,41 @@ export default class Formula2TikZGraph extends Plugin {
         };
 
         const update = () => {
-            const selectedColor = colorInput.value;
-            const effectiveColor = invertForDarkMode ? invertHexColor(selectedColor) : selectedColor;
-            colorValue.textContent = effectiveColor.toUpperCase();
-            colorValue.title = invertForDarkMode
-                ? `${selectedColor.toUpperCase()} -> ${effectiveColor.toUpperCase()}`
-                : effectiveColor.toUpperCase();
             invertColorButton.classList.toggle("is-active", invertForDarkMode);
             invertColorButton.setAttribute("aria-pressed", invertForDarkMode ? "true" : "false");
-            const formula = formulaInput ? formulaInput.value : "";
-            if (!formula.trim()) {
+            let hasFormula = false;
+            const formulas = sections.map(section => {
+                const selectedColor = section.colorInput.value;
+                const effectiveColor = invertForDarkMode ? invertHexColor(selectedColor) : selectedColor;
+                section.colorValue.textContent = effectiveColor.toUpperCase();
+                section.colorValue.title = invertForDarkMode
+                    ? `${selectedColor.toUpperCase()} -> ${effectiveColor.toUpperCase()}`
+                    : effectiveColor.toUpperCase();
+                const formula = section.formulaInput.value;
+                if (formula.trim()) {
+                    hasFormula = true;
+                }
+                return {
+                    formula,
+                    color: effectiveColor,
+                    showFormula: section.showFormulaInput.checked,
+                    strokeStyle: section.strokeStyle,
+                };
+            });
+            if (!hasFormula) {
                 outputElement.textContent = "";
                 copyButton.disabled = true;
-                setMessage(this.i18n.formulaEmptyHint, "hint");
+                setMessage(i18n.formulaEmptyHint, "hint");
                 return;
             }
-            const result = convertFormulaToTikZ({
-                formula,
+            const result = convertFormulasToTikZ({
+                formulas,
                 xMin: xMinInput.valueAsNumber,
                 xMax: xMaxInput.valueAsNumber,
                 yMin: yMinInput.valueAsNumber,
                 yMax: yMaxInput.valueAsNumber,
-                color: effectiveColor,
                 showAxisNumbers: showAxisNumbersInput.checked,
                 showReferenceLines: showReferenceLinesInput.checked,
-                showFormula: showFormulaInput.checked,
             });
             if ("error" in result) {
                 outputElement.textContent = "";
@@ -250,16 +275,170 @@ export default class Formula2TikZGraph extends Plugin {
             setMessage(result.warning || "", result.warning ? "warning" : undefined);
         };
 
-        const inputs: HTMLInputElement[] = [
+        const refreshSections = () => {
+            const atMax = sections.length >= MAX_FORMULAS;
+            const maxMessage = i18n.maxFormulasReached.replace("${max}", String(MAX_FORMULAS));
+            sections.forEach((section, index) => {
+                section.titleElement.textContent = i18n.formulaSectionTitle.replace("${number}", String(index + 1));
+                section.removeButton.style.display = sections.length > 1 ? "" : "none";
+                section.removeButton.disabled = sections.length <= 1;
+                section.addRow.style.display = index === sections.length - 1 ? "" : "none";
+                section.addButton.disabled = atMax;
+                section.addButton.title = atMax ? maxMessage : "";
+            });
+        };
+
+        function pickNextColor(): string {
+            const used = sections.map(section => section.colorInput.value.toLowerCase());
+            const available = DEFAULT_FORMULA_COLORS.find(color => used.indexOf(color.toLowerCase()) < 0);
+            if (available) {
+                return available;
+            }
+            return DEFAULT_FORMULA_COLORS[sections.length % DEFAULT_FORMULA_COLORS.length];
+        }
+
+        function removeFormulaSection(section: FormulaSectionRefs) {
+            if (sections.length <= 1) {
+                return;
+            }
+            const index = sections.indexOf(section);
+            if (index < 0) {
+                return;
+            }
+            section.block.remove();
+            sections.splice(index, 1);
+            refreshSections();
+            update();
+            const nextSection = sections[Math.min(index, sections.length - 1)];
+            if (nextSection) {
+                nextSection.formulaInput.focus();
+            }
+        }
+
+        function createFormulaSection(initial: { color: string; showFormula: boolean; formula: string; }): FormulaSectionRefs {
+            const id = ++sectionId;
+            const strokeButtonsHtml = STROKE_OPTIONS.map(option => {
+                const dash = option.dashArray ? ` stroke-dasharray="${option.dashArray}"` : "";
+                const label = i18n[option.labelKey];
+                return `<button type="button" class="f2t-stroke-option" data-stroke="${option.value}" role="radio"
+  aria-checked="false" aria-label="${label}" title="${label}">
+  <svg class="f2t-stroke-icon" viewBox="0 0 120 20" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+    <line x1="4" y1="10" x2="116" y2="10" stroke="currentColor" stroke-width="4"${dash}></line>
+  </svg>
+</button>`;
+            }).join("");
+            const block = document.createElement("div");
+            block.className = "f2t-formula-block";
+            block.innerHTML = `
+<div class="f2t-formula-section">
+  <div class="f2t-section-header">
+    <span class="f2t-section-title"></span>
+    <button type="button" class="b3-button b3-button--outline f2t-section-remove">${i18n.remove}</button>
+  </div>
+  <div class="f2t-field">
+    <label class="f2t-label" for="f2t-formula-${id}">${i18n.formulaLabel}</label>
+    <textarea id="f2t-formula-${id}" class="b3-text-field f2t-formula" spellcheck="false" autocomplete="off"
+      placeholder="${i18n.formulaPlaceholder}"></textarea>
+  </div>
+  <div class="f2t-formula-options">
+    <div class="f2t-color-row">
+      <label class="f2t-label" for="f2t-color-${id}">${i18n.lineColorLabel}</label>
+      <input id="f2t-color-${id}" class="f2t-color-input" type="color" value="${initial.color}">
+      <code class="f2t-color-value"></code>
+    </div>
+    <div class="f2t-stroke-field">
+      <span class="f2t-label">${i18n.strokeStyleLabel}</span>
+      <div class="f2t-stroke-picker" role="radiogroup" aria-label="${i18n.strokeStyleLabel}">${strokeButtonsHtml}</div>
+    </div>
+    <label class="f2t-check">
+      <input type="checkbox" ${initial.showFormula ? "checked" : ""}>
+      <span>${i18n.showFormulaLabel}</span>
+    </label>
+  </div>
+</div>
+<div class="f2t-add-row">
+  <button type="button" class="b3-button b3-button--outline f2t-add-another">${i18n.addAnother}</button>
+</div>`;
+
+            const section = block.querySelector(".f2t-formula-section") as HTMLElement;
+            const titleElement = block.querySelector(".f2t-section-title") as HTMLElement;
+            const removeButton = block.querySelector(".f2t-section-remove") as HTMLButtonElement;
+            const formulaInput = block.querySelector("textarea") as HTMLTextAreaElement;
+            const colorInput = block.querySelector("input[type=color]") as HTMLInputElement;
+            const colorValue = block.querySelector(".f2t-color-value") as HTMLElement;
+            const strokePicker = block.querySelector(".f2t-stroke-picker") as HTMLElement;
+            const strokeButtons = Array.from(strokePicker.querySelectorAll(".f2t-stroke-option")) as HTMLButtonElement[];
+            const showFormulaInput = block.querySelector(".f2t-check input") as HTMLInputElement;
+            const addRow = block.querySelector(".f2t-add-row") as HTMLElement;
+            const addButton = block.querySelector(".f2t-add-another") as HTMLButtonElement;
+            formulaInput.value = initial.formula;
+            const refs: FormulaSectionRefs = {
+                block,
+                section,
+                titleElement,
+                removeButton,
+                formulaInput,
+                colorInput,
+                colorValue,
+                strokeStyle: "solid",
+                strokeButtons,
+                showFormulaInput,
+                addRow,
+                addButton,
+            };
+
+            const setStrokeStyle = (style: StrokeStyle) => {
+                refs.strokeStyle = style;
+                for (const button of strokeButtons) {
+                    const active = button.dataset.stroke === style;
+                    button.classList.toggle("is-active", active);
+                    button.setAttribute("aria-checked", active ? "true" : "false");
+                }
+            };
+            for (const button of strokeButtons) {
+                button.addEventListener("click", () => {
+                    setStrokeStyle(button.dataset.stroke as StrokeStyle);
+                    update();
+                });
+            }
+            setStrokeStyle("solid");
+            formulaInput.addEventListener("input", update);
+            colorInput.addEventListener("input", update);
+            colorInput.addEventListener("change", update);
+            showFormulaInput.addEventListener("input", update);
+            showFormulaInput.addEventListener("change", update);
+            addButton.addEventListener("click", () => {
+                addFormulaSection();
+            });
+            removeButton.addEventListener("click", () => {
+                removeFormulaSection(refs);
+            });
+            return refs;
+        }
+
+        function addFormulaSection() {
+            if (sections.length >= MAX_FORMULAS) {
+                return;
+            }
+            const section = createFormulaSection({
+                color: pickNextColor(),
+                showFormula: true,
+                formula: "",
+            });
+            formulaContainer.appendChild(section.block);
+            sections.push(section);
+            refreshSections();
+            update();
+            section.formulaInput.focus();
+        }
+
+        const globalInputs: HTMLInputElement[] = [
             xMinInput, xMaxInput, yMinInput, yMaxInput,
-            colorInput, showAxisNumbersInput, showReferenceLinesInput, showFormulaInput,
+            showAxisNumbersInput, showReferenceLinesInput,
         ];
-        for (const input of inputs) {
+        for (const input of globalInputs) {
             input.addEventListener("input", update);
             input.addEventListener("change", update);
-        }
-        if (formulaInput) {
-            formulaInput.addEventListener("input", update);
         }
         invertColorButton.addEventListener("click", () => {
             invertForDarkMode = !invertForDarkMode;
@@ -295,24 +474,21 @@ export default class Formula2TikZGraph extends Plugin {
                 temporary.remove();
             }
             if (!copied) {
-                showMessage(this.i18n.copyFailed);
+                showMessage(i18n.copyFailed);
                 return;
             }
-            copyButton.textContent = this.i18n.copied;
+            copyButton.textContent = i18n.copied;
             if (this.copyTimer !== null) {
                 clearTimeout(this.copyTimer);
             }
             this.copyTimer = setTimeout(() => {
                 this.copyTimer = null;
                 if (copyButton.isConnected) {
-                    copyButton.textContent = this.i18n.copy;
+                    copyButton.textContent = i18n.copy;
                 }
             }, 1500);
         });
 
-        update();
-        if (formulaInput) {
-            formulaInput.focus();
-        }
+        addFormulaSection();
     }
 }

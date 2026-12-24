@@ -11,18 +11,24 @@ Un plugin de SiYuan que convierte una fórmula matemática de LaTeX en código T
 ## Uso
 
 1. En el editor, escribe `/formtotikz` (o ejecuta **Formula to TikZ** desde la paleta de comandos).
-2. Escribe una fórmula en el panel izquierdo, por ejemplo `x^2`, `\sqrt{x}`, `\sin(x)` o `\frac{1}{x}`.
-3. Ajusta las opciones debajo de la fórmula. El panel derecho se actualiza en vivo con un documento LaTeX completo desde `\documentclass` hasta `\end{document}`.
+2. Escribe una fórmula en la primera sección de fórmula, por ejemplo `x^2`, `\sqrt{x}`, `\sin(x)` o `\frac{1}{x}`. Usa **Add another** debajo de la última sección para añadir más secciones de fórmula (hasta 5); cada sección tiene su propio color de línea y opción para mostrar u ocultar su fórmula. Las secciones extra se pueden quitar con **Remove**.
+3. Ajusta las opciones globales que están arriba de las secciones de fórmula. El panel derecho se actualiza en vivo con un documento LaTeX completo desde `\documentclass` hasta `\end{document}`.
 4. Usa **Copy** para copiar el código TikZ en un plugin que compile TikZ.
 
-### Opciones
+### Opciones globales
 
 * **Domain (X axis)** — valores mínimo y máximo que se muestran en el eje x.
 * **Range (Y axis)** — valores mínimo y máximo que se muestran en el eje y. El espaciado de las marcas se calcula automáticamente para que intervalos muy grandes o muy pequeños no saturen los ejes.
-* **Line color** — color de la curva. **For dark mode** emite el color invertido para que los renderizadores TikZ en modo oscuro muestren correctamente el color seleccionado.
 * **Show axis numbers** — muestra u oculta las etiquetas numéricas de ambos ejes.
 * **Show reference lines** — muestra u oculta la cuadrícula gris de referencia.
-* **Show formula** — muestra la fórmula formateada en la esquina superior izquierda con el mismo color que la curva; una expresión simple como `3` se muestra como `f(x) = 3`.
+* **Line colors for dark mode** — emite los colores invertidos para que los renderizadores TikZ en modo oscuro muestren correctamente todos los colores seleccionados.
+
+### Opciones de cada fórmula
+
+* **LaTeX formula** — la función de `x` que se va a graficar.
+* **Line color** — color de la curva de esa fórmula.
+* **Stroke style** — elige uno de los cuatro iconos de vista previa de línea: Normal (sólida), Dashed 70/30, Short dashes o Mixed dashes.
+* **Show formula** — muestra la fórmula formateada en la esquina superior izquierda con el mismo color que su curva. Cuando hay varias fórmulas activas, sus etiquetas se apilan verticalmente como una lista; una expresión simple como `3` se muestra como `f(x) = 3`.
 
 ### Fórmulas compatibles
 

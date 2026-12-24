@@ -11,18 +11,24 @@
 ## 使用方式
 
 1. 在编辑器中输入 `/formtotikz`（或在命令面板中执行 **Formula to TikZ**）。
-2. 在左侧输入公式，例如 `x^2`、`\sqrt{x}`、`\sin(x)` 或 `\frac{1}{x}`。
-3. 在公式下方调整选项，右侧会实时显示从 `\documentclass` 到 `\end{document}` 的完整 LaTeX 文档。
+2. 在第一个公式区块中输入公式，例如 `x^2`、`\sqrt{x}`、`\sin(x)` 或 `\frac{1}{x}`。点击最后一个区块下方的 **Add another** 可添加更多公式区块（最多 5 个）；每个区块都有自己的线条颜色和公式显示开关，多余的区块可用 **Remove** 移除。
+3. 在上方的全局选项中调整设置，右侧会实时显示从 `\documentclass` 到 `\end{document}` 的完整 LaTeX 文档。
 4. 点击 **Copy** 复制 TikZ 代码，粘贴到支持编译 TikZ 的插件中。
 
-### 选项
+### 全局选项
 
 * **Domain (X axis)**：X 轴显示的最小值与最大值。
 * **Range (Y axis)**：Y 轴显示的最小值与最大值。刻度间距会自动计算，大范围也不会导致刻度数字拥挤。
-* **Line color**：曲线颜色。点击 **For dark mode** 会输出反相后的颜色，使深色模式 TikZ 渲染器正确显示所选颜色。
 * **Show axis numbers**：是否显示坐标轴数字。
 * **Show reference lines**：是否显示浅灰色参考网格线。
-* **Show formula**：是否在左上角以曲线同色显示格式化后的公式；例如输入 `3` 会显示为 `f(x) = 3`。
+* **Line colors for dark mode**：输出反相后的颜色，使深色模式 TikZ 渲染器正确显示所有所选颜色。
+
+### 每个公式的选项
+
+* **LaTeX formula**：要绘制的关于 `x` 的函数。
+* **Line color**：该公式曲线的颜色。
+* **Stroke style**：从四个线条预览图标中选择：普通（实线）、虚线 70/30、短虚线或混合虚线。
+* **Show formula**：是否在左上角以曲线同色显示格式化后的公式；多个公式会自上而下排列成列表；例如输入 `3` 会显示为 `f(x) = 3`。
 
 ### 支持的公式
 

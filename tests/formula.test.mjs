@@ -14,7 +14,14 @@ const formulaModule = {exports: {}};
 new Function("exports", "module", "require", compiled)(formulaModule.exports, formulaModule, (name) => {
     throw new Error(`Unexpected import in src/formula.ts: ${name}`);
 });
-const {DEFAULT_GRAPH_OPTIONS, convertFormulaToTikZ, getNiceTicks, invertHexColor} = formulaModule.exports;
+const {
+    DEFAULT_GRAPH_OPTIONS,
+    MAX_FORMULAS,
+    convertFormulaToTikZ,
+    convertFormulasToTikZ,
+    getNiceTicks,
+    invertHexColor,
+} = formulaModule.exports;
 
 function options(overrides = {}) {
     return {
@@ -175,14 +182,141 @@ test("warns when the curve is outside the visible range", () => {
     assert.match(result.tikz, /\\begin\{tikzpicture\}/);
 });
 
+test("supports multiple formulas with independent colors and stacked labels", () => {
+    const result = convertFormulasToTikZ({
+        formulas: [
+            {formula: "x", color: "#2563eb", showFormula: true},
+            {formula: "x^2", color: "#dc2626", showFormula: true},
+            {formula: "", color: "#16a34a", showFormula: true},
+            {formula: "3", color: "#16a34a", showFormula: false},
+        ],
+        xMin: -10,
+        xMax: 10,
+        yMin: -10,
+        yMax: 10,
+        showAxisNumbers: true,
+        showReferenceLines: true,
+    });
+    assert.equal(result.ok, true, result.ok ? "" : result.error);
+    assert.equal(result.labels.length, 3);
+    assert.match(result.tikz, /\\definecolor\{plotcolor\}\{HTML\}\{2563EB\}/);
+    assert.match(result.tikz, /\\definecolor\{plotcolor2\}\{HTML\}\{DC2626\}/);
+    assert.match(result.tikz, /\\definecolor\{plotcolor3\}\{HTML\}\{16A34A\}/);
+    assert.match(result.tikz, /\\draw\[plotcolor, line width=1\.2pt\]/);
+    assert.match(result.tikz, /\\draw\[plotcolor2, line width=1\.2pt\]/);
+    assert.match(result.tikz, /\\draw\[plotcolor3, line width=1\.2pt\]/);
+    assert.match(
+        result.tikz,
+        /\\node\[anchor=north west, inner sep=2pt, font=\\small, text=plotcolor\] at \(0\.35,7\.15\) \{\$f\(x\) = x\$\};/,
+    );
+    assert.match(
+        result.tikz,
+        /\\node\[anchor=north west, inner sep=2pt, font=\\small, text=plotcolor2\] at \(0\.35,6\.73\) \{\$f\(x\) = x\^2\$\};/,
+    );
+    assert.doesNotMatch(result.tikz, /\{\$f\(x\) = 3\$\}/);
+    assert.doesNotMatch(result.tikz, /text=plotcolor3/);
+
+    const five = convertFormulasToTikZ({
+        formulas: Array.from({length: MAX_FORMULAS}, (_, index) => ({
+            formula: `x + ${index}`,
+            color: "#2563eb",
+            showFormula: index % 2 === 0,
+        })),
+        xMin: -10,
+        xMax: 10,
+        yMin: -10,
+        yMax: 10,
+        showAxisNumbers: true,
+        showReferenceLines: true,
+    });
+    assert.equal(five.ok, true, five.ok ? "" : five.error);
+
+    const six = convertFormulasToTikZ({
+        formulas: Array.from({length: MAX_FORMULAS + 1}, () => ({
+            formula: "x",
+            color: "#2563eb",
+            showFormula: true,
+        })),
+        xMin: -10,
+        xMax: 10,
+        yMin: -10,
+        yMax: 10,
+        showAxisNumbers: true,
+        showReferenceLines: true,
+    });
+    assert.equal(six.ok, false);
+    assert.match(six.error, /maximum of 5 formulas/i);
+
+    const blankFirstInvalidSecond = convertFormulasToTikZ({
+        formulas: [
+            {formula: "", color: "#2563eb", showFormula: true},
+            {formula: "x +", color: "#dc2626", showFormula: true},
+        ],
+        xMin: -10,
+        xMax: 10,
+        yMin: -10,
+        yMax: 10,
+        showAxisNumbers: true,
+        showReferenceLines: true,
+    });
+    assert.equal(blankFirstInvalidSecond.ok, false);
+    assert.match(blankFirstInvalidSecond.error, /^Formula 2:/);
+
+    const blank = convertFormulasToTikZ({
+        formulas: [{formula: "  ", color: "#2563eb", showFormula: true}],
+        xMin: -10,
+        xMax: 10,
+        yMin: -10,
+        yMax: 10,
+        showAxisNumbers: true,
+        showReferenceLines: true,
+    });
+    assert.equal(blank.ok, false);
+    assert.match(blank.error, /Enter a LaTeX formula/);
+});
+
+test("supports per-formula stroke styles", () => {
+    const result = convertFormulasToTikZ({
+        formulas: [
+            {formula: "x", color: "#2563eb", showFormula: false, strokeStyle: "solid"},
+            {formula: "x", color: "#dc2626", showFormula: false, strokeStyle: "long-dash"},
+            {formula: "x", color: "#16a34a", showFormula: false, strokeStyle: "short-dash"},
+            {formula: "x", color: "#7c3aed", showFormula: false, strokeStyle: "mixed-dash"},
+            {formula: "x", color: "#0891b2", showFormula: false, strokeStyle: "unknown"},
+        ],
+        xMin: -10,
+        xMax: 10,
+        yMin: -10,
+        yMax: 10,
+        showAxisNumbers: true,
+        showReferenceLines: true,
+    });
+    assert.equal(result.ok, true, result.ok ? "" : result.error);
+    assert.match(result.tikz, /\\draw\[plotcolor, line width=1\.2pt\] plot coordinates/);
+    assert.match(result.tikz, /\\draw\[plotcolor2, line width=1\.2pt, dash pattern=on 7pt off 3pt\] plot coordinates/);
+    assert.match(result.tikz, /\\draw\[plotcolor3, line width=1\.2pt, dash pattern=on 3\.5pt off 1\.5pt\] plot coordinates/);
+    assert.match(
+        result.tikz,
+        /\\draw\[plotcolor4, line width=1\.2pt, dash pattern=on 7pt off 3pt on 3\.5pt off 1\.5pt\] plot coordinates/,
+    );
+    assert.match(result.tikz, /\\draw\[plotcolor5, line width=1\.2pt\] plot coordinates/);
+});
+
 test("slash command and i18n keys are present", () => {
     const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
     assert.match(indexSource, /protyleSlash/);
     assert.match(indexSource, /filter:\s*\[\s*"formtotikz"/);
     assert.match(indexSource, /addCommand/);
-    assert.match(indexSource, /convertFormulaToTikZ/);
+    assert.match(indexSource, /convertFormulasToTikZ/);
     assert.match(indexSource, /invertHexColor/);
     assert.match(indexSource, /data-f2t="invertColor"/);
+    assert.match(indexSource, /MAX_FORMULAS/);
+    assert.match(indexSource, /addAnother/);
+    assert.match(indexSource, /strokeButtons/);
+    assert.match(indexSource, /f2t-stroke-option/);
+    assert.match(indexSource, /stroke-dasharray/);
+    assert.match(indexSource, /dashArray: "14 6 7 3"/);
+    assert.match(indexSource, /data-f2t="formulas"/);
 
     const en = JSON.parse(readFileSync(new URL("../src/i18n/en.json", import.meta.url), "utf8"));
     const zh = JSON.parse(readFileSync(new URL("../src/i18n/zh-CN.json", import.meta.url), "utf8"));
@@ -191,10 +325,19 @@ test("slash command and i18n keys are present", () => {
     assert.equal(en.domainLabel, "Domain (X axis)");
     assert.equal(en.rangeLabel, "Range (Y axis)");
     assert.equal(en.lineColorLabel, "Line color");
-    assert.equal(en.invertColorLabel, "For dark mode");
+    assert.equal(en.strokeStyleLabel, "Stroke style");
+    assert.equal(en.strokeStyleSolid, "Normal");
+    assert.equal(en.strokeStyleLongDash, "Dashed 70/30");
+    assert.equal(en.strokeStyleShortDash, "Short dashes");
+    assert.equal(en.strokeStyleMixedDash, "Mixed dashes");
+    assert.equal(en.invertColorLabel, "Line colors for dark mode");
     assert.equal(en.showAxisNumbersLabel, "Show axis numbers");
     assert.equal(en.showReferenceLinesLabel, "Show reference lines");
     assert.equal(en.showFormulaLabel, "Show formula");
+    assert.equal(en.globalOptionsLabel, "Graph options");
+    assert.equal(en.addAnother, "Add another");
+    assert.equal(en.remove, "Remove");
+    assert.equal(en.formulaSectionTitle, "Formula ${number}");
 });
 
 test("plugin metadata and READMEs include the logo and Spanish alternative", () => {

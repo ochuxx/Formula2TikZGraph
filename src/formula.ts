@@ -10,10 +10,37 @@ export interface FormulaGraphOptions {
     showFormula: boolean;
 }
 
+export type StrokeStyle = "solid" | "long-dash" | "short-dash" | "mixed-dash";
+export const DEFAULT_STROKE_STYLE: StrokeStyle = "solid";
+const STROKE_STYLE_PATTERNS: { [key: string]: string; } = {
+    solid: "",
+    "long-dash": "dash pattern=on 7pt off 3pt",
+    "short-dash": "dash pattern=on 3.5pt off 1.5pt",
+    "mixed-dash": "dash pattern=on 7pt off 3pt on 3.5pt off 1.5pt",
+};
+
+export interface FormulaSeriesOptions {
+    formula: string;
+    color: string;
+    showFormula: boolean;
+    strokeStyle?: StrokeStyle;
+}
+
+export interface MultiFormulaGraphOptions {
+    formulas: FormulaSeriesOptions[];
+    xMin: number;
+    xMax: number;
+    yMin: number;
+    yMax: number;
+    showAxisNumbers: boolean;
+    showReferenceLines: boolean;
+}
+
 export interface FormulaGraphSuccess {
     ok: true;
     tikz: string;
     label: string;
+    labels?: string[];
     warning?: string;
 }
 
@@ -24,6 +51,8 @@ export interface FormulaGraphFailure {
 
 export type FormulaGraphResult = FormulaGraphSuccess | FormulaGraphFailure;
 
+export const MAX_FORMULAS = 5;
+export const DEFAULT_FORMULA_COLORS = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed"];
 export const DEFAULT_GRAPH_OPTIONS = {
     xMin: -10,
     xMax: 10,
@@ -599,7 +628,7 @@ function prepareFormula(input: string): { expression: string; label: string; } {
     return {expression, label};
 }
 
-function validateBounds(options: FormulaGraphOptions): void {
+function validateBounds(options: { xMin: number; xMax: number; yMin: number; yMax: number; }): void {
     const names: [string, number][] = [
         ["Domain minimum", options.xMin],
         ["Domain maximum", options.xMax],
@@ -776,11 +805,27 @@ interface CanvasPoint {
     y: number;
 }
 
+function normalizeStrokeStyle(style: StrokeStyle | string | undefined): StrokeStyle {
+    if (style && STROKE_STYLE_PATTERNS[style]) {
+        return style as StrokeStyle;
+    }
+    if (style === "solid") {
+        return "solid";
+    }
+    return DEFAULT_STROKE_STYLE;
+}
+
+interface PreparedSeries {
+    expression: ExprNode;
+    label: string;
+    color: string;
+    showFormula: boolean;
+    strokeStyle: StrokeStyle;
+}
+
 function renderTikZ(
-    expression: ExprNode,
-    label: string,
-    options: FormulaGraphOptions,
-    color: string,
+    series: PreparedSeries[],
+    options: MultiFormulaGraphOptions,
 ): { tikz: string; warning?: string; } {
     const width = 12;
     const height = 7.5;
@@ -844,60 +889,94 @@ function renderTikZ(
         }
     }
 
-    const segments: CanvasPoint[][] = [];
-    let current: CanvasPoint[] = [];
-    const flush = () => {
-        if (current.length >= 2) {
-            segments.push(current);
+    const sampleSeries = (expression: ExprNode): CanvasPoint[][] => {
+        const segments: CanvasPoint[][] = [];
+        let current: CanvasPoint[] = [];
+        const flush = () => {
+            if (current.length >= 2) {
+                segments.push(current);
+            }
+            current = [];
+        };
+        for (let i = 0; i <= samples; i++) {
+            const x = options.xMin + (options.xMax - options.xMin) * (i / samples);
+            const y = evaluate(expression, x);
+            if (!Number.isFinite(y) || y < options.yMin || y > options.yMax) {
+                flush();
+                continue;
+            }
+            const point: CanvasPoint = {x: mapX(x), y: mapY(y)};
+            if (current.length > 0) {
+                const previous = current[current.length - 1];
+                if (Math.abs(point.y - previous.y) > height * 0.65) {
+                    flush();
+                }
+            }
+            current.push(point);
         }
-        current = [];
+        flush();
+        return segments;
     };
-    for (let i = 0; i <= samples; i++) {
-        const x = options.xMin + (options.xMax - options.xMin) * (i / samples);
-        const y = evaluate(expression, x);
-        if (!Number.isFinite(y) || y < options.yMin || y > options.yMax) {
-            flush();
+
+    const seriesSegments = series.map(item => sampleSeries(item.expression));
+    let hasVisibleCurve = false;
+    const curveLines: string[] = [];
+    for (let seriesIndex = 0; seriesIndex < series.length; seriesIndex++) {
+        const segments = seriesSegments[seriesIndex];
+        if (segments.length === 0) {
             continue;
         }
-        const point: CanvasPoint = {x: mapX(x), y: mapY(y)};
-        if (current.length > 0) {
-            const previous = current[current.length - 1];
-            if (Math.abs(point.y - previous.y) > height * 0.65) {
-                flush();
-            }
+        if (!hasVisibleCurve) {
+            curveLines.push("% Curves");
+            curveLines.push("\\begin{scope}");
+            curveLines.push(`\\clip (0,0) rectangle (${formatCoord(width)},${formatCoord(height)});`);
+            hasVisibleCurve = true;
         }
-        current.push(point);
-    }
-    flush();
-
-    if (segments.length > 0) {
-        lines.push("% Curve");
-        lines.push("\\begin{scope}");
-        lines.push(`\\clip (0,0) rectangle (${formatCoord(width)},${formatCoord(height)});`);
+        const colorName = seriesIndex === 0 ? "plotcolor" : `plotcolor${seriesIndex + 1}`;
+        const dashPattern = STROKE_STYLE_PATTERNS[series[seriesIndex].strokeStyle];
+        const dashOption = dashPattern ? `, ${dashPattern}` : "";
         for (const segment of segments) {
             const coords = segment.map(point => `(${formatCoord(point.x)},${formatCoord(point.y)})`);
-            lines.push("\\draw[plotcolor, line width=1.2pt] plot coordinates {");
+            curveLines.push(`\\draw[${colorName}, line width=1.2pt${dashOption}] plot coordinates {`);
             for (let i = 0; i < coords.length; i += 8) {
-                lines.push(`    ${coords.slice(i, i + 8).join(" ")}`);
+                curveLines.push(`    ${coords.slice(i, i + 8).join(" ")}`);
             }
-            lines.push("};");
+            curveLines.push("};");
         }
-        lines.push("\\end{scope}");
+    }
+    if (hasVisibleCurve) {
+        curveLines.push("\\end{scope}");
+        lines.push(...curveLines);
     }
 
-    if (options.showFormula) {
-        lines.push("% Formula label");
-        lines.push(
-            "\\node[anchor=north west, inner sep=2pt, font=\\small, text=plotcolor] at " +
-            `(${formatCoord(0.35)},${formatCoord(height - 0.35)}) {$${label}$};`,
+    const labelLines: string[] = [];
+    let labelIndex = 0;
+    for (let seriesIndex = 0; seriesIndex < series.length; seriesIndex++) {
+        if (!series[seriesIndex].showFormula) {
+            continue;
+        }
+        const colorName = seriesIndex === 0 ? "plotcolor" : `plotcolor${seriesIndex + 1}`;
+        const labelY = height - 0.35 - labelIndex * 0.42;
+        labelLines.push(
+            `\\node[anchor=north west, inner sep=2pt, font=\\small, text=${colorName}] at ` +
+            `(${formatCoord(0.35)},${formatCoord(labelY)}) {$${series[seriesIndex].label}$};`,
         );
+        labelIndex++;
+    }
+    if (labelLines.length > 0) {
+        lines.push("% Formula labels");
+        lines.push(...labelLines);
     }
 
+    const colorDefinitions = series.map((item, index) => {
+        const colorName = index === 0 ? "plotcolor" : `plotcolor${index + 1}`;
+        return `\\definecolor{${colorName}}{HTML}{${item.color}}`;
+    });
     const tikz = [
         "\\documentclass[tikz,border=12pt]{standalone}",
         "\\usepackage{amsmath}",
         "\\usepackage{amssymb}",
-        `\\definecolor{plotcolor}{HTML}{${color}}`,
+        ...colorDefinitions,
         "\\begin{document}",
         "\\begin{tikzpicture}[line cap=round, line join=round]",
         ...lines,
@@ -907,24 +986,54 @@ function renderTikZ(
     ].join("\n");
 
     let warning: string | undefined;
-    if (segments.length === 0) {
+    if (!hasVisibleCurve) {
         warning = "The curve has no visible points in the selected domain and range.";
     }
     return {tikz, warning};
 }
 
-export function convertFormulaToTikZ(options: FormulaGraphOptions): FormulaGraphResult {
+export function convertFormulasToTikZ(options: MultiFormulaGraphOptions): FormulaGraphResult {
     try {
         validateBounds(options);
-        const prepared = prepareFormula(options.formula);
-        const tokens = tokenize(prepared.expression);
-        const expression = new Parser(tokens).parse();
-        const color = normalizeColor(options.color);
-        const rendered = renderTikZ(expression, prepared.label, options, color);
+        const formulas = Array.isArray(options.formulas) ? options.formulas : [];
+        if (formulas.length === 0) {
+            throw new FormulaError("Enter at least one formula to plot.");
+        }
+        if (formulas.length > MAX_FORMULAS) {
+            throw new FormulaError(`A maximum of ${MAX_FORMULAS} formulas is supported.`);
+        }
+        const preparedSeries: PreparedSeries[] = [];
+        for (let index = 0; index < formulas.length; index++) {
+            const entry = formulas[index];
+            const formula = entry && typeof entry.formula === "string" ? entry.formula : "";
+            if (!formula.trim()) {
+                continue;
+            }
+            try {
+                const prepared = prepareFormula(formula);
+                const tokens = tokenize(prepared.expression);
+                const expression = new Parser(tokens).parse();
+                preparedSeries.push({
+                    expression,
+                    label: prepared.label,
+                    color: normalizeColor(entry.color),
+                    showFormula: Boolean(entry.showFormula),
+                    strokeStyle: normalizeStrokeStyle(entry.strokeStyle),
+                });
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                throw new FormulaError(`Formula ${index + 1}: ${message}`);
+            }
+        }
+        if (preparedSeries.length === 0) {
+            throw new FormulaError("Enter a LaTeX formula to plot.");
+        }
+        const rendered = renderTikZ(preparedSeries, options);
         const result: FormulaGraphSuccess = {
             ok: true,
             tikz: rendered.tikz,
-            label: prepared.label,
+            label: preparedSeries[0].label,
+            labels: preparedSeries.map(item => item.label),
         };
         if (rendered.warning) {
             result.warning = rendered.warning;
@@ -936,4 +1045,20 @@ export function convertFormulaToTikZ(options: FormulaGraphOptions): FormulaGraph
             error: error instanceof Error ? error.message : String(error),
         };
     }
+}
+
+export function convertFormulaToTikZ(options: FormulaGraphOptions): FormulaGraphResult {
+    return convertFormulasToTikZ({
+        formulas: [{
+            formula: options.formula,
+            color: options.color,
+            showFormula: options.showFormula,
+        }],
+        xMin: options.xMin,
+        xMax: options.xMax,
+        yMin: options.yMin,
+        yMax: options.yMax,
+        showAxisNumbers: options.showAxisNumbers,
+        showReferenceLines: options.showReferenceLines,
+    });
 }

@@ -11,18 +11,24 @@ A SiYuan plugin that converts a LaTeX math formula into complete TikZ graph code
 ## Usage
 
 1. In the editor, type `/formtotikz` (or run **Formula to TikZ** from the command palette).
-2. Enter a formula in the left pane, for example `x^2`, `\sqrt{x}`, `\sin(x)` or `\frac{1}{x}`.
-3. Adjust the options below the formula. The right pane updates live with a full LaTeX document from `\documentclass` to `\end{document}`.
+2. Enter a formula in the first formula section, for example `x^2`, `\sqrt{x}`, `\sin(x)` or `\frac{1}{x}`. Use **Add another** below the last section to add more formula sections (up to 5); each section has its own line color and formula visibility toggle. Extra sections can be removed with **Remove**.
+3. Adjust the global options above the formula sections. The right pane updates live with a full LaTeX document from `\documentclass` to `\end{document}`.
 4. Use **Copy** to copy the TikZ code into a plugin that compiles TikZ.
 
-### Options
+### Global options
 
 * **Domain (X axis)** — minimum and maximum values shown on the x axis.
 * **Range (Y axis)** — minimum and maximum values shown on the y axis. Tick spacing is calculated automatically, so very large or very small intervals do not overcrowd the axes.
-* **Line color** — color used for the plotted curve. **For dark mode** emits the inverted color so dark-mode TikZ renderers display the selected color correctly.
 * **Show axis numbers** — toggle the numeric labels on both axes.
 * **Show reference lines** — toggle the light gray background grid.
-* **Show formula** — show the formatted formula in the top-left corner using the same color as the curve; a bare expression such as `3` is displayed as `f(x) = 3`.
+* **Line colors for dark mode** — emits inverted colors so dark-mode TikZ renderers display all selected colors correctly.
+
+### Per-formula options
+
+* **LaTeX formula** — the function of `x` to plot.
+* **Line color** — color used for that formula's curve.
+* **Stroke style** — pick one of the four line preview icons: Normal (solid), Dashed 70/30, Short dashes, or Mixed dashes.
+* **Show formula** — show the formatted formula in the top-left corner using the same color as its curve. When several formulas are shown, their labels are stacked vertically as a list; a bare expression such as `3` is displayed as `f(x) = 3`.
 
 ### Supported formulas
 
