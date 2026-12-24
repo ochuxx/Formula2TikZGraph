@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.1.3
 
 * Added explicit-base logarithms such as `\log_2(x)` and `\log_{10}(x)`, keeping `\log(x)` as base 10 and `\ln(x)` as natural logarithm.
+* Added validation for invalid logarithm bases and clear errors for missing bases, duplicate bases, and subscripts on other functions.
+* Updated documentation and aligned plugin and package versions to `0.1.3`.
 
 ## v0.1.2
 
