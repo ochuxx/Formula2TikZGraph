@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* Added explicit-base logarithms such as `\log_2(x)` and `\log_{10}(x)`, keeping `\log(x)` as base 10 and `\ln(x)` as natural logarithm.
+
 ## v0.1.2
 
 * Set `frontends` and `backends` to `["all"]` in `plugin.json`.

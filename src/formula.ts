@@ -73,7 +73,7 @@ type ExprNode =
     | { kind: "constant"; name: "pi" | "e"; }
     | { kind: "negate"; arg: ExprNode; }
     | { kind: "binary"; op: "+" | "-" | "*" | "/" | "^"; left: ExprNode; right: ExprNode; }
-    | { kind: "call"; name: string; arg: ExprNode; };
+    | { kind: "call"; name: string; arg: ExprNode; base?: ExprNode; };
 
 interface Token {
     kind: "number" | "ident" | "command" | "op" | "lparen" | "rparen" | "lbrace" | "rbrace" | "lbracket" | "rbracket";
@@ -235,7 +235,7 @@ function tokenize(input: string): Token[] {
             emitLetters(input.slice(start, index), tokens, true);
             continue;
         }
-        if ("+-*/^".indexOf(char) >= 0) {
+        if ("+-*/^_".indexOf(char) >= 0) {
             tokens.push({kind: "op", value: char});
             index++;
             continue;
@@ -495,17 +495,49 @@ class Parser {
         }
         if (FUNCTION_NAMES.indexOf(name) >= 0) {
             let exponent: ExprNode | null = null;
-            if (this.matchOp("^")) {
-                exponent = this.parseUnary();
+            let base: ExprNode | null = null;
+            for (;;) {
+                if (this.matchOp("^")) {
+                    exponent = this.parseUnary();
+                    continue;
+                }
+                if (this.matchOp("_")) {
+                    if (name !== "log") {
+                        throw new FormulaError(`Subscript base is only supported for \\log, not \\${name}.`);
+                    }
+                    if (base) {
+                        throw new FormulaError("Only one logarithm base is supported.");
+                    }
+                    base = this.parseLogBase();
+                    continue;
+                }
+                break;
             }
             const arg = this.parseArgument(`argument for \\${name}`);
-            let node: ExprNode = {kind: "call", name, arg};
+            let node: ExprNode = base ? {kind: "call", name, arg, base} : {kind: "call", name, arg};
             if (exponent) {
                 node = {kind: "binary", op: "^", left: node, right: exponent};
             }
             return node;
         }
         throw new FormulaError(`Unsupported command "\\${name}".`);
+    }
+
+    private parseLogBase(): ExprNode {
+        const open = this.match("lbrace");
+        if (open) {
+            return this.parseGroup("rbrace", open);
+        }
+        if (this.matchOp("-")) {
+            return {kind: "negate", arg: this.parseLogBase()};
+        }
+        if (this.matchOp("+")) {
+            return this.parseLogBase();
+        }
+        if (!this.startsPrimary(this.peek())) {
+            throw new FormulaError("Missing base for \\log.");
+        }
+        return this.parsePrimary();
     }
 }
 
@@ -538,6 +570,13 @@ function evaluate(node: ExprNode, x: number): number {
         }
         case "call": {
             const value = evaluate(node.arg, x);
+            if (node.name === "log" && node.base) {
+                const base = evaluate(node.base, x);
+                if (!(base > 0) || base === 1) {
+                    return NaN;
+                }
+                return Math.log(value) / Math.log(base);
+            }
             switch (node.name) {
                 case "sin":
                     return Math.sin(value);

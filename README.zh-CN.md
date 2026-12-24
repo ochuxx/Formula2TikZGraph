@@ -36,7 +36,7 @@
 
 * 运算：`+`、`-`、`*`、`/`、`^`、括号以及隐式乘法（`2x`、`2(x+1)`）。
 * LaTeX 命令：`\frac`、`\sqrt`、`\sqrt[n]`、`\left`、`\right`、`\cdot`、`\times`、`\div`、`\pi`。
-* 函数：`\sin`、`\cos`、`\tan`、`\cot`、`\sec`、`\csc`、`\arcsin`、`\arccos`、`\arctan`、双曲函数、`\ln`、`\log`、`\exp`、`|x|` / `abs(x)`、`floor(x)`、`ceil(x)`。
+* 函数：`\sin`、`\cos`、`\tan`、`\cot`、`\sec`、`\csc`、`\arcsin`、`\arccos`、`\arctan`、双曲函数、`\ln`（自然对数）、`\log`（以 10 为底）、`\log_b(x)` / `\log_{2}(x)`（指定底数）、`\exp`、`|x|` / `abs(x)`、`floor(x)`、`ceil(x)`。
 * 常量：`\pi` 与 `e`。
 * 可选的等式左侧：`y = x^2`、`f(x) = \sqrt{x}`，显示公式时会保留左侧写法。不支持其他方程、隐式方程或其他变量。
 

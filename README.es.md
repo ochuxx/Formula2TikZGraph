@@ -36,7 +36,7 @@ El convertidor entiende una única función de `x`:
 
 * Operaciones: `+`, `-`, `*`, `/`, `^`, paréntesis y multiplicación implícita (`2x`, `2(x+1)`).
 * Comandos LaTeX: `\frac`, `\sqrt`, `\sqrt[n]`, `\left`, `\right`, `\cdot`, `\times`, `\div`, `\pi`.
-* Funciones: `\sin`, `\cos`, `\tan`, `\cot`, `\sec`, `\csc`, `\arcsin`, `\arccos`, `\arctan`, funciones hiperbólicas, `\ln`, `\log`, `\exp`, `|x|` / `abs(x)`, `floor(x)`, `ceil(x)`.
+* Funciones: `\sin`, `\cos`, `\tan`, `\cot`, `\sec`, `\csc`, `\arcsin`, `\arccos`, `\arctan`, funciones hiperbólicas, `\ln` (natural), `\log` (base 10), `\log_b(x)` / `\log_{2}(x)` (base explícita), `\exp`, `|x|` / `abs(x)`, `floor(x)`, `ceil(x)`.
 * Constantes: `\pi` y `e`.
 * Asignación opcional: `y = x^2`, `f(x) = \sqrt{x}`; el lado izquierdo se conserva en la etiqueta mostrada. No se admiten otras ecuaciones, ecuaciones implícitas ni otras variables.
 

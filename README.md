@@ -36,7 +36,7 @@ The converter understands a single function of `x`:
 
 * Operations: `+`, `-`, `*`, `/`, `^`, parentheses, implicit multiplication (`2x`, `2(x+1)`).
 * LaTeX commands: `\frac`, `\sqrt`, `\sqrt[n]`, `\left`, `\right`, `\cdot`, `\times`, `\div`, `\pi`.
-* Functions: `\sin`, `\cos`, `\tan`, `\cot`, `\sec`, `\csc`, `\arcsin`, `\arccos`, `\arctan`, hyperbolic functions, `\ln`, `\log`, `\exp`, `|x|` / `abs(x)`, `floor(x)`, `ceil(x)`.
+* Functions: `\sin`, `\cos`, `\tan`, `\cot`, `\sec`, `\csc`, `\arcsin`, `\arccos`, `\arctan`, hyperbolic functions, `\ln` (natural), `\log` (base 10), `\log_b(x)` / `\log_{2}(x)` (explicit base), `\exp`, `|x|` / `abs(x)`, `floor(x)`, `ceil(x)`.
 * Constants: `\pi` and `e`.
 * Optional assignment: `y = x^2`, `f(x) = \sqrt{x}`; the left-hand side is kept in the displayed label. Other equations, implicit equations, and other variables are not supported.
 

@@ -37,6 +37,12 @@ function convert(overrides = {}) {
     return result;
 }
 
+function plotCoordinates(tikz) {
+    return [...tikz.matchAll(/plot coordinates \{([\s\S]*?)\};/g)]
+        .map(match => match[1].replace(/\s+/g, " ").trim())
+        .join("|");
+}
+
 test("generates a complete standalone TikZ document for x^2", () => {
     const result = convert();
     assert.match(result.tikz, /^\\documentclass\[tikz,border=12pt\]\{standalone\}/);
@@ -74,11 +80,46 @@ test("parses common LaTeX forms and implicit multiplication", () => {
         "2\\pi",
         "\\log(x)",
         "\\ln(x)",
+        "log_2(x)",
+        "\\log_2(x)",
+        "\\log_{2}(x)",
+        "\\log_{10}(x)",
+        "\\log_{\\frac{1}{2}}(x)",
+        "\\log_2 x",
+        "\\log_2^2(x)",
+        "\\log^2_2(x)",
     ]) {
         const result = convert({formula});
         assert.match(result.tikz, /plot coordinates/);
         assert.doesNotMatch(result.tikz, /NaN|Infinity/);
     }
+});
+
+test("supports logarithms with explicit bases", () => {
+    const bounds = {xMin: 0.1, xMax: 10, yMin: -5, yMax: 5};
+    const base2 = convert({formula: "\\log_2(x)", ...bounds});
+    const natural = convert({formula: "\\frac{\\ln(x)}{\\ln(2)}", ...bounds});
+    assert.equal(plotCoordinates(base2.tikz), plotCoordinates(natural.tikz));
+    assert.match(base2.tikz, /\{\$f\(x\) = \\log_2\(x\)\$\};/);
+
+    const base10 = convert({formula: "\\log_{10}(x)", ...bounds});
+    const common = convert({formula: "\\log(x)", ...bounds});
+    assert.equal(plotCoordinates(base10.tikz), plotCoordinates(common.tikz));
+
+    const baseE = convert({formula: "\\log_{e}(x)", ...bounds});
+    const neperian = convert({formula: "\\ln(x)", ...bounds});
+    assert.equal(plotCoordinates(baseE.tikz), plotCoordinates(neperian.tikz));
+
+    const exact = convert({formula: "\\log_2(8)", xMin: 0, xMax: 1, yMin: 0, yMax: 3});
+    assert.match(exact.tikz, /plot coordinates/);
+    assert.match(exact.tikz, /\(0,7\.5\)/);
+
+    const squared = convert({formula: "(\\log_2(x))^2", ...bounds});
+    assert.equal(plotCoordinates(convert({formula: "\\log_2^2(x)", ...bounds}).tikz), plotCoordinates(squared.tikz));
+    assert.equal(plotCoordinates(convert({formula: "\\log^2_2(x)", ...bounds}).tikz), plotCoordinates(squared.tikz));
+
+    const nonPositiveBase = convert({formula: "\\log_{-2}(x)", ...bounds});
+    assert.match(nonPositiveBase.warning, /no visible points/);
 });
 
 test("handles constant formulas and optional assignments", () => {
@@ -161,6 +202,12 @@ test("reports clear errors for invalid formulas and bounds", () => {
         [{formula: "\\sqrt{x"}, /Missing closing/],
         [{formula: "x + y"}, /Unsupported variable "y"/],
         [{formula: "\\unknown{x}"}, /Unsupported LaTeX command/],
+        [{formula: "\\log_"}, /Missing base for \\log/],
+        [{formula: "\\log_2"}, /Missing argument for \\log/],
+        [{formula: "\\log_{2}_{3}(x)"}, /Only one logarithm base/],
+        [{formula: "\\sin_2(x)"}, /Subscript base is only supported/],
+        [{formula: "\\log_a(x)"}, /Unsupported variable "a"/],
+        [{formula: "\\log_{2}(x"}, /Missing closing/],
         [{formula: "f(t) = t^2"}, /Unsupported equation/],
         [{formula: "x = 1 = 2"}, /Only one '='/],
         [{formula: "x", xMin: 10, xMax: -10}, /Domain minimum must be less/],
