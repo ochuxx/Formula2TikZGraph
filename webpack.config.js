@@ -35,6 +35,7 @@ module.exports = (env, argv) => {
                 patterns: [
                     ...packageImagePatterns,
                     {from: "README*.md", to: "./dist/"},
+                    {from: "logo.svg", to: "./dist/"},
                     {from: "plugin.json", to: "./dist/"},
                     {from: "boot-appearances/", to: "./dist/boot-appearances/", noErrorOnMissing: true},
                     {from: "src/i18n/", to: "./dist/i18n/"},

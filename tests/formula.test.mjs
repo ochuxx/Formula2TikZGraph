@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {existsSync, readFileSync} from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 
@@ -195,4 +195,19 @@ test("slash command and i18n keys are present", () => {
     assert.equal(en.showAxisNumbersLabel, "Show axis numbers");
     assert.equal(en.showReferenceLinesLabel, "Show reference lines");
     assert.equal(en.showFormulaLabel, "Show formula");
+});
+
+test("plugin metadata and READMEs include the logo and Spanish alternative", () => {
+    const manifest = JSON.parse(readFileSync(new URL("../plugin.json", import.meta.url), "utf8"));
+    assert.equal(manifest.readme.default, "README.md");
+    assert.equal(manifest.readme["zh-CN"], "README.zh-CN.md");
+    assert.equal(manifest.readme.es, "README.es.md");
+    assert.ok(manifest.description.es);
+    assert.equal(manifest.icon, "icon.png");
+    assert.ok(existsSync(new URL("../logo.svg", import.meta.url)));
+    assert.ok(existsSync(new URL("../icon.png", import.meta.url)));
+    for (const readme of ["README.md", "README.zh-CN.md", "README.es.md"]) {
+        const content = readFileSync(new URL(`../${readme}`, import.meta.url), "utf8");
+        assert.match(content, /logo\.svg/);
+    }
 });

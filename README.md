@@ -1,5 +1,11 @@
 # Formula2TikZGraph
 
+<p align="center">
+  <img src="logo.svg" alt="Formula2TikZGraph logo" width="160">
+</p>
+
+**English** | [简体中文](README.zh-CN.md) | [Español](README.es.md)
+
 A SiYuan plugin that converts a LaTeX math formula into complete TikZ graph code, ready to hand to a TikZ rendering/compiler plugin such as [siyuan-embed-tikz](https://github.com/YuxinZhaozyx/siyuan-embed-tikz). It does not compile or render LaTeX itself.
 
 ## Usage

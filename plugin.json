@@ -28,11 +28,13 @@
   },
   "description": {
     "default": "A SiYuan plugin that converts LaTeX math formulas into TikZ graph code diagrams. Designed to work alongside plugins that enable writing or rendering TikZ.",
-    "zh-CN": "这是一个 SiYuan 插件，可将 LaTeX 数学公式转换为 TikZ 图形代码图。它旨在与能够编写或渲染 TikZ 的插件配合使用。"
+    "zh-CN": "这是一个 SiYuan 插件，可将 LaTeX 数学公式转换为 TikZ 图形代码图。它旨在与能够编写或渲染 TikZ 的插件配合使用。",
+    "es": "Un plugin de SiYuan que convierte fórmulas matemáticas de LaTeX en diagramas de código TikZ. Diseñado para funcionar junto a plugins que permitan escribir o renderizar TikZ."
   },
   "readme": {
     "default": "README.md",
-    "zh-CN": "README.zh-CN.md"
+    "zh-CN": "README.zh-CN.md",
+    "es": "README.es.md"
   },
   "icon": "icon.png",
   "preview": "preview.png",

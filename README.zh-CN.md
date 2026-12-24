@@ -1,5 +1,11 @@
 # Formula2TikZGraph
 
+<p align="center">
+  <img src="logo.svg" alt="Formula2TikZGraph logo" width="160">
+</p>
+
+[English](README.md) | **简体中文** | [Español](README.es.md)
+
 一个思源笔记插件：把 LaTeX 数学公式转换为完整的 TikZ 图像代码，可直接交给 [siyuan-embed-tikz](https://github.com/YuxinZhaozyx/siyuan-embed-tikz) 等 TikZ 渲染/编译插件使用。本插件不负责编译或渲染 LaTeX。
 
 ## 使用方式
