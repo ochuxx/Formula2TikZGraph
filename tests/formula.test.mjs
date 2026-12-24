@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import test from "node:test";
+import ts from "typescript";
+
+const source = readFileSync(new URL("../src/formula.ts", import.meta.url), "utf8");
+const compiled = ts.transpileModule(source, {
+    compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+    },
+}).outputText;
+const formulaModule = {exports: {}};
+new Function("exports", "module", "require", compiled)(formulaModule.exports, formulaModule, (name) => {
+    throw new Error(`Unexpected import in src/formula.ts: ${name}`);
+});
+const {DEFAULT_GRAPH_OPTIONS, convertFormulaToTikZ, getNiceTicks, invertHexColor} = formulaModule.exports;
+
+function options(overrides = {}) {
+    return {
+        formula: "x^2",
+        ...DEFAULT_GRAPH_OPTIONS,
+        ...overrides,
+    };
+}
+
+function convert(overrides = {}) {
+    const result = convertFormulaToTikZ(options(overrides));
+    assert.equal(result.ok, true, result.ok ? "" : result.error);
+    return result;
+}
+
+test("generates a complete standalone TikZ document for x^2", () => {
+    const result = convert();
+    assert.match(result.tikz, /^\\documentclass\[tikz,border=12pt\]\{standalone\}/);
+    assert.match(result.tikz, /\\begin\{tikzpicture\}/);
+    assert.match(result.tikz, /\\end\{tikzpicture\}/);
+    assert.match(result.tikz, /\\end\{document\}\n$/);
+    assert.match(result.tikz, /\\definecolor\{plotcolor\}\{HTML\}\{2563EB\}/);
+    assert.match(result.tikz, /\\draw\[plotcolor, line width=1\.2pt\] plot coordinates \{/);
+    assert.match(result.tikz, /\\node\[anchor=north west, inner sep=2pt, font=\\small, text=plotcolor\] at \(0\.35,7\.15\) \{\$f\(x\) = x\^2\$\};/);
+    assert.match(result.tikz, /\{\$x\$\};/);
+    assert.match(result.tikz, /\{\$y\$\};/);
+    assert.doesNotMatch(result.tikz, /\{\$0\$\}/);
+    assert.doesNotMatch(result.tikz, /NaN|Infinity|undefined/);
+});
+
+test("parses common LaTeX forms and implicit multiplication", () => {
+    for (const formula of [
+        "x^2",
+        "\\sqrt{x}",
+        "\\sqrt[3]{x}",
+        "x^{2}",
+        "2x + 1",
+        "\\frac{1}{x}",
+        "\\frac{x^2 + 1}{x}",
+        "\\sin(x)",
+        "sin(x)",
+        "\\sin^2(x)",
+        "\\sin x",
+        "\\sinx",
+        "\\sqrtx",
+        "\\cos(2x)",
+        "e^x",
+        "|x|",
+        "\\left|x\\right|",
+        "2\\pi",
+        "\\log(x)",
+        "\\ln(x)",
+    ]) {
+        const result = convert({formula});
+        assert.match(result.tikz, /plot coordinates/);
+        assert.doesNotMatch(result.tikz, /NaN|Infinity/);
+    }
+});
+
+test("handles constant formulas and optional assignments", () => {
+    const constant = convert({formula: "3"});
+    assert.match(constant.tikz, /\{\$f\(x\) = 3\$\};/);
+    assert.match(constant.tikz, /plot coordinates/);
+
+    const assigned = convert({formula: "y = x^2"});
+    assert.match(assigned.tikz, /\{\$y = x\^2\$\};/);
+
+    const declared = convert({formula: "f(x)=\\sqrt{x}"});
+    assert.match(declared.tikz, /\{\$f\(x\) = \\sqrt\{x\}\$\};/);
+
+    const delimited = convert({formula: "$$\\frac{1}{x}$$"});
+    assert.match(delimited.tikz, /\{\$f\(x\) = \\frac\{1\}\{x\}\$\};/);
+});
+
+test("respects color and display toggles", () => {
+    const colored = convert({color: "#ff0000"});
+    assert.match(colored.tikz, /\\definecolor\{plotcolor\}\{HTML\}\{FF0000\}/);
+
+    const invalidColor = convert({color: "not-a-color"});
+    assert.match(invalidColor.tikz, /\\definecolor\{plotcolor\}\{HTML\}\{2563EB\}/);
+
+    assert.equal(invertHexColor("#2563EB"), "#DA9C14");
+    assert.equal(invertHexColor("2563eb"), "#DA9C14");
+    assert.equal(invertHexColor("#fff"), "#000000");
+    assert.equal(invertHexColor("invalid"), "#DA9C14");
+    const inverted = convert({color: invertHexColor("#2563EB")});
+    assert.match(inverted.tikz, /\\definecolor\{plotcolor\}\{HTML\}\{DA9C14\}/);
+
+    const noNumbers = convert({showAxisNumbers: false});
+    assert.doesNotMatch(noNumbers.tikz, /font=\\scriptsize/);
+    assert.doesNotMatch(noNumbers.tikz, /\{\$-?10\$\}/);
+
+    const noGrid = convert({showReferenceLines: false});
+    assert.doesNotMatch(noGrid.tikz, /gray!30/);
+
+    const noFormula = convert({showFormula: false});
+    assert.doesNotMatch(noFormula.tikz, /% Formula label/);
+    assert.doesNotMatch(noFormula.tikz, /\{\$f\(x\) = x\^2\$\};/);
+    assert.doesNotMatch(noFormula.tikz, /text=plotcolor/);
+});
+
+test("adapts tick spacing for large domains and ranges", () => {
+    const ticks = getNiceTicks(-10000, 10000, 8);
+    assert.ok(ticks.length >= 5 && ticks.length <= 12, `unexpected tick count: ${ticks.length}`);
+    assert.equal(ticks[0], -10000);
+    assert.equal(ticks[ticks.length - 1], 10000);
+    assert.ok(ticks.includes(0));
+    const step = ticks[1] - ticks[0];
+    assert.ok(step >= 1000, `tick step is too small: ${step}`);
+    for (let i = 1; i < ticks.length; i++) {
+        assert.ok(Math.abs((ticks[i] - ticks[i - 1]) - step) < 1e-6);
+    }
+
+    const result = convert({formula: "x", xMin: -10000, xMax: 10000, yMin: -50000, yMax: 50000});
+    assert.match(result.tikz, /-10000/);
+    assert.match(result.tikz, /\{\$10000\$\}/);
+    assert.match(result.tikz, /\{\$-40000\$\}/);
+    assert.ok((result.tikz.match(/font=\\scriptsize/g) || []).length <= 24);
+});
+
+test("splits curves at discontinuities", () => {
+    const result = convert({formula: "1/x", xMin: -10, xMax: 10, yMin: -10, yMax: 10});
+    const curveDraws = result.tikz.match(/\\draw\[plotcolor, line width=1\.2pt\]/g) || [];
+    assert.ok(curveDraws.length >= 2, `expected separate curve segments, got ${curveDraws.length}`);
+    const coords = [...result.tikz.matchAll(/\((-?[\d.]+),(-?[\d.]+)\)/g)];
+    for (const match of coords) {
+        assert.ok(Number(match[1]) >= -0.01 && Number(match[1]) <= 12.01);
+        assert.ok(Number(match[2]) >= -0.01 && Number(match[2]) <= 7.51);
+    }
+});
+
+test("reports clear errors for invalid formulas and bounds", () => {
+    const cases = [
+        [{formula: ""}, /Enter a LaTeX formula/],
+        [{formula: "   "}, /Enter a LaTeX formula/],
+        [{formula: "x +"}, /Unexpected end/],
+        [{formula: "\\sqrt{x"}, /Missing closing/],
+        [{formula: "x + y"}, /Unsupported variable "y"/],
+        [{formula: "\\unknown{x}"}, /Unsupported LaTeX command/],
+        [{formula: "f(t) = t^2"}, /Unsupported equation/],
+        [{formula: "x = 1 = 2"}, /Only one '='/],
+        [{formula: "x", xMin: 10, xMax: -10}, /Domain minimum must be less/],
+        [{formula: "x", xMin: 0, xMax: 0}, /Domain minimum must be less/],
+        [{formula: "x", yMin: 5, yMax: 5}, /Range minimum must be less/],
+        [{formula: "x", xMin: Number.NaN, xMax: 10}, /Domain minimum must be a valid number/],
+        [{formula: "x", yMin: -10, yMax: Infinity}, /Range maximum must be a valid number/],
+    ];
+    for (const [overrides, pattern] of cases) {
+        const result = convertFormulaToTikZ(options(overrides));
+        assert.equal(result.ok, false, `expected failure for ${JSON.stringify(overrides)}`);
+        assert.match(result.error, pattern);
+    }
+});
+
+test("warns when the curve is outside the visible range", () => {
+    const result = convert({formula: "x^2 + 1000", yMin: -10, yMax: 10});
+    assert.match(result.warning, /no visible points/);
+    assert.match(result.tikz, /\\begin\{tikzpicture\}/);
+});
+
+test("slash command and i18n keys are present", () => {
+    const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+    assert.match(indexSource, /protyleSlash/);
+    assert.match(indexSource, /filter:\s*\[\s*"formtotikz"/);
+    assert.match(indexSource, /addCommand/);
+    assert.match(indexSource, /convertFormulaToTikZ/);
+    assert.match(indexSource, /invertHexColor/);
+    assert.match(indexSource, /data-f2t="invertColor"/);
+
+    const en = JSON.parse(readFileSync(new URL("../src/i18n/en.json", import.meta.url), "utf8"));
+    const zh = JSON.parse(readFileSync(new URL("../src/i18n/zh-CN.json", import.meta.url), "utf8"));
+    assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort());
+    assert.equal(en.formulaLabel, "LaTeX formula");
+    assert.equal(en.domainLabel, "Domain (X axis)");
+    assert.equal(en.rangeLabel, "Range (Y axis)");
+    assert.equal(en.lineColorLabel, "Line color");
+    assert.equal(en.invertColorLabel, "For dark mode");
+    assert.equal(en.showAxisNumbersLabel, "Show axis numbers");
+    assert.equal(en.showReferenceLinesLabel, "Show reference lines");
+    assert.equal(en.showFormulaLabel, "Show formula");
+});

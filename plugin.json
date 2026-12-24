@@ -1,19 +1,9 @@
 {
-  "name": "plugin-sample",
-  "author": "Vanessa",
-  "url": "https://github.com/siyuan-note/plugin-sample",
-  "version": "0.5.2",
+  "name": "Formula2TikZGraph",
+  "author": "Juan José Ochoa",
+  "url": "https://github.com/ochuxx/Formula2TikZGraph",
+  "version": "0.0.1",
   "minAppVersion": "3.8.5",
-  "kernels": [
-    "windows",
-    "linux",
-    "darwin",
-    "ios",
-    "android",
-    "harmony",
-    "docker",
-    "all"
-  ],
   "backends": [
     "windows",
     "linux",
@@ -32,19 +22,13 @@
     "desktop-window",
     "all"
   ],
-  "settingsWindow": true,
   "disabledInPublish": false,
-  "publish": {
-    "resources": [],
-    "data": ["readonlyText"]
-  },
   "displayName": {
-    "default": "Plugin Sample",
-    "zh-CN": "插件示例"
+    "default": "Formula2TikZGraph"
   },
   "description": {
-    "default": "This is a plugin development sample",
-    "zh-CN": "这是一个插件开发示例"
+    "default": "A SiYuan plugin that converts LaTeX math formulas into TikZ graph code diagrams. Designed to work alongside plugins that enable writing or rendering TikZ.",
+    "zh-CN": "这是一个 SiYuan 插件，可将 LaTeX 数学公式转换为 TikZ 图形代码图。它旨在与能够编写或渲染 TikZ 的插件配合使用。"
   },
   "readme": {
     "default": "README.md",
@@ -52,17 +36,10 @@
   },
   "icon": "icon.png",
   "preview": "preview.png",
-  "funding": {
-    "openCollective": "",
-    "patreon": "",
-    "github": "",
-    "custom": [
-      "https://ld246.com/sponsor"
-    ]
-  },
   "keywords": [
-    "开发者参考",
-    "developer reference",
-    "示例插件"
+    "TikZ",
+    "LaTeX",
+    "graph",
+    "math"
   ]
 }

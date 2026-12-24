@@ -1,22 +1,20 @@
 {
-  "name": "plugin-sample",
-  "version": "0.5.2",
-  "description": "This is a sample plugin for SiYuan (https://b3log.org/siyuan)",
-  "main": ".src/index.js",
+  "name": "Formula2TikZGraph",
+  "version": "0.0.1",
+  "description": "A SiYuan plugin that converts LaTeX math formulas into TikZ graph code diagrams. Designed to work alongside plugins that enable writing or rendering TikZ.",
+  "main": "index.js",
   "scripts": {
     "format": "dprint fmt",
     "format:check": "dprint check",
     "lint": "eslint . --fix --cache",
     "test": "node --test tests/*.test.mjs",
-    "dev": "run-p dev:kernel dev:app",
+    "dev": "pnpm run dev:app",
     "dev:app": "webpack --config webpack.config.js --mode development",
-    "dev:kernel": "webpack --config webpack.kernel.config.js --mode development",
-    "build": "run-s build:kernel build:app",
-    "build:app": "webpack --config webpack.config.js --mode production",
-    "build:kernel": "webpack --config webpack.kernel.config.js --mode production"
+    "build": "pnpm run build:app",
+    "build:app": "webpack --config webpack.config.js --mode production"
   },
   "keywords": [],
-  "author": "Vanessa",
+  "author": "Juan José Ochoa Romero",
   "license": "MIT",
   "packageManager": "pnpm@11.4.0",
   "engines": {
