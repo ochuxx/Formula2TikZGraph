@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.2
+
+* Set `frontends` and `backends` to `["all"]` in `plugin.json`.
+* Aligned plugin and package versions to `0.1.2`.
+
+## v0.1.1
+
+* Updated the plugin logo to reflect the copyright-related adjustment.
+* Regenerated `icon.png` (160×160) from the new `logo.svg`.
+* Rebuilt `package.zip` with the updated logo and icon; READMEs use the updated `logo.svg` automatically.
+
 ## v0.1.0
 
 * Initial release: `/formtotikz` command opens a two-pane Formula to TikZ dialog with live TikZ output.

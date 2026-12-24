@@ -2,26 +2,10 @@
   "name": "Formula2TikZGraph",
   "author": "Juan José Ochoa",
   "url": "https://github.com/ochuxx/Formula2TikZGraph",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "minAppVersion": "3.8.5",
-  "backends": [
-    "windows",
-    "linux",
-    "darwin",
-    "ios",
-    "android",
-    "harmony",
-    "docker",
-    "all"
-  ],
-  "frontends": [
-    "desktop",
-    "mobile",
-    "browser-desktop",
-    "browser-mobile",
-    "desktop-window",
-    "all"
-  ],
+  "backends": ["all"],
+  "frontends": ["all"],
   "disabledInPublish": false,
   "displayName": {
     "default": "Formula2TikZGraph"
