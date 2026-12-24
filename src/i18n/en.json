@@ -24,6 +24,7 @@
   "showReferenceLinesLabel": "Show reference lines",
   "showFormulaLabel": "Show formula",
   "outputLabel": "TikZ output",
+  "previewLabel": "Preview",
   "copy": "Copy",
   "copied": "Copied",
   "copyFailed": "Unable to copy to clipboard",

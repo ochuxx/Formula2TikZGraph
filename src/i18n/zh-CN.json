@@ -24,6 +24,7 @@
   "showReferenceLinesLabel": "显示参考网格线",
   "showFormulaLabel": "显示公式",
   "outputLabel": "TikZ 输出",
+  "previewLabel": "预览",
   "copy": "复制",
   "copied": "已复制",
   "copyFailed": "无法复制到剪贴板",

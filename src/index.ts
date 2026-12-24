@@ -8,12 +8,132 @@ import {
 import {
     DEFAULT_FORMULA_COLORS,
     DEFAULT_GRAPH_OPTIONS,
+    DEFAULT_STROKE_STYLE,
     MAX_FORMULAS,
     convertFormulasToTikZ,
     invertHexColor,
 } from "./formula";
 import type {StrokeStyle} from "./formula";
 import "./index.scss";
+
+const GRAPH_STATE_STORAGE = "formula2tikz-state";
+const GRAPH_STATE_VERSION = 2;
+const STATE_SAVE_DELAY = 300;
+const VALID_STROKE_STYLES: StrokeStyle[] = ["solid", "long-dash", "short-dash", "mixed-dash"];
+const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+interface StoredFormulaSection {
+    formula: string;
+    color: string;
+    showFormula: boolean;
+    strokeStyle: StrokeStyle;
+}
+
+interface StoredGraphState {
+    version: number;
+    xMin: number;
+    xMax: number;
+    yMin: number;
+    yMax: number;
+    showAxisNumbers: boolean;
+    showReferenceLines: boolean;
+    invertForDarkMode: boolean;
+    formulas: StoredFormulaSection[];
+}
+
+function createDefaultState(): StoredGraphState {
+    return {
+        version: GRAPH_STATE_VERSION,
+        xMin: DEFAULT_GRAPH_OPTIONS.xMin,
+        xMax: DEFAULT_GRAPH_OPTIONS.xMax,
+        yMin: DEFAULT_GRAPH_OPTIONS.yMin,
+        yMax: DEFAULT_GRAPH_OPTIONS.yMax,
+        showAxisNumbers: DEFAULT_GRAPH_OPTIONS.showAxisNumbers,
+        showReferenceLines: DEFAULT_GRAPH_OPTIONS.showReferenceLines,
+        invertForDarkMode: true,
+        formulas: [{
+            formula: "",
+            color: DEFAULT_FORMULA_COLORS[0],
+            showFormula: DEFAULT_GRAPH_OPTIONS.showFormula,
+            strokeStyle: DEFAULT_STROKE_STYLE,
+        }],
+    };
+}
+
+function normalizeStoredState(raw: unknown): StoredGraphState {
+    const defaults = createDefaultState();
+    let source: Record<string, unknown> = {};
+    if (typeof raw === "string" && raw.trim()) {
+        try {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === "object") {
+                source = parsed as Record<string, unknown>;
+            }
+        } catch (error) {
+            source = {};
+        }
+    } else if (raw && typeof raw === "object") {
+        source = raw as Record<string, unknown>;
+    }
+    const readNumber = (key: string, fallback: number): number => {
+        const value = source[key];
+        return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+    };
+    const readBoolean = (key: string, fallback: boolean): boolean => {
+        const value = source[key];
+        return typeof value === "boolean" ? value : fallback;
+    };
+    const savedVersion = readNumber("version", 0);
+    let xMin = readNumber("xMin", defaults.xMin);
+    let xMax = readNumber("xMax", defaults.xMax);
+    let yMin = readNumber("yMin", defaults.yMin);
+    let yMax = readNumber("yMax", defaults.yMax);
+    if (xMin >= xMax) {
+        xMin = defaults.xMin;
+        xMax = defaults.xMax;
+    }
+    if (yMin >= yMax) {
+        yMin = defaults.yMin;
+        yMax = defaults.yMax;
+    }
+    const rawFormulas = Array.isArray(source.formulas) ? source.formulas : [];
+    const formulas: StoredFormulaSection[] = [];
+    for (let index = 0; index < rawFormulas.length && formulas.length < MAX_FORMULAS; index++) {
+        const entry = rawFormulas[index];
+        const item = entry && typeof entry === "object" ? entry as Record<string, unknown> : {};
+        const formula = typeof item.formula === "string" ? item.formula : "";
+        const colorValue = typeof item.color === "string" ? item.color.trim() : "";
+        const color = HEX_COLOR_PATTERN.test(colorValue)
+            ? colorValue.toLowerCase()
+            : DEFAULT_FORMULA_COLORS[formulas.length % DEFAULT_FORMULA_COLORS.length];
+        const strokeStyle = typeof item.strokeStyle === "string" &&
+                VALID_STROKE_STYLES.indexOf(item.strokeStyle as StrokeStyle) >= 0
+            ? item.strokeStyle as StrokeStyle
+            : DEFAULT_STROKE_STYLE;
+        formulas.push({
+            formula,
+            color,
+            showFormula: typeof item.showFormula === "boolean" ? item.showFormula : defaults.formulas[0].showFormula,
+            strokeStyle,
+        });
+    }
+    if (formulas.length === 0) {
+        formulas.push({...defaults.formulas[0]});
+    }
+    return {
+        version: GRAPH_STATE_VERSION,
+        xMin,
+        xMax,
+        yMin,
+        yMax,
+        showAxisNumbers: readBoolean("showAxisNumbers", defaults.showAxisNumbers),
+        showReferenceLines: readBoolean("showReferenceLines", defaults.showReferenceLines),
+        invertForDarkMode: savedVersion >= GRAPH_STATE_VERSION
+            ? readBoolean("invertForDarkMode", defaults.invertForDarkMode)
+            : defaults.invertForDarkMode,
+        formulas,
+    };
+}
 
 interface FormulaSectionRefs {
     block: HTMLDivElement;
@@ -42,8 +162,15 @@ export default class Formula2TikZGraph extends Plugin {
     private dialog: Dialog | null = null;
     private copyTimer: ReturnType<typeof setTimeout> | null = null;
     private isMobile = false;
+    private disposed = false;
+    private state: StoredGraphState | null = null;
+    private stateLoadPromise: Promise<StoredGraphState> | null = null;
+    private pendingState: StoredGraphState | null = null;
+    private stateSaveTimer: ReturnType<typeof setTimeout> | null = null;
+    private stateSavePromise: Promise<void> = Promise.resolve();
 
     onload() {
+        this.disposed = false;
         const frontend = getFrontend();
         this.isMobile = frontend === "mobile" || frontend === "browser-mobile";
         if (window.siyuan.config.readonly || window.siyuan.isPublish) {
@@ -53,7 +180,8 @@ export default class Formula2TikZGraph extends Plugin {
         const title = this.i18n.formulaToTikZ;
         this.protyleSlash = [{
             filter: ["formtotikz", "formula to tikz", "formula2tikz", "tikz graph", title.toLowerCase()],
-            html: `<div class="b3-list-item__first">
+            html: `<div class="b3-list-item__first f2t-slash-item">
+    <svg class="b3-list-item__graphic"><use xlink:href="#iconMath"></use></svg>
     <span class="b3-list-item__text">${title}</span>
     <span class="b3-list-item__meta">TikZ</span>
 </div>`,
@@ -79,21 +207,82 @@ export default class Formula2TikZGraph extends Plugin {
                 } catch (error) {
                     console.log(`[${this.name}] remove slash command failed:`, error);
                 }
-                this.openDialog();
+                void this.openDialog();
             },
         }];
 
         this.addCommand({
             langKey: "formulaToTikZ",
             callback: () => {
-                this.openDialog();
+                void this.openDialog();
             },
         });
     }
 
-    onunload() {
+    async onunload() {
+        this.disposed = true;
+        const savePromise = this.flushStateSave();
         this.closeDialog();
         this.protyleSlash = [];
+        await savePromise;
+    }
+
+    private async ensureStateLoaded(): Promise<StoredGraphState> {
+        if (this.state) {
+            return this.state;
+        }
+        if (!this.stateLoadPromise) {
+            this.stateLoadPromise = this.loadStoredState();
+        }
+        return this.stateLoadPromise;
+    }
+
+    private async loadStoredState(): Promise<StoredGraphState> {
+        let raw: unknown = null;
+        try {
+            raw = await this.loadData(GRAPH_STATE_STORAGE);
+        } catch (error) {
+            console.log(`[${this.name}] load state failed:`, error);
+        }
+        const state = normalizeStoredState(raw);
+        this.state = state;
+        return state;
+    }
+
+    private queueStateSave(state: StoredGraphState): void {
+        this.state = state;
+        this.pendingState = state;
+        if (this.stateSaveTimer !== null) {
+            clearTimeout(this.stateSaveTimer);
+        }
+        this.stateSaveTimer = setTimeout(() => {
+            this.stateSaveTimer = null;
+            void this.flushStateSave();
+        }, STATE_SAVE_DELAY);
+    }
+
+    private flushStateSave(): Promise<void> {
+        if (this.stateSaveTimer !== null) {
+            clearTimeout(this.stateSaveTimer);
+            this.stateSaveTimer = null;
+        }
+        const state = this.pendingState;
+        if (state) {
+            this.pendingState = null;
+            this.stateSavePromise = this.stateSavePromise.then(() => this.saveState(state));
+        }
+        return this.stateSavePromise;
+    }
+
+    private async saveState(state: StoredGraphState): Promise<void> {
+        try {
+            const response = await this.saveData(GRAPH_STATE_STORAGE, state);
+            if (response && typeof response === "object" && "code" in response && response.code !== 0) {
+                console.log(`[${this.name}] save state failed:`, response);
+            }
+        } catch (error) {
+            console.log(`[${this.name}] save state failed:`, error);
+        }
     }
 
     private closeDialog() {
@@ -101,6 +290,7 @@ export default class Formula2TikZGraph extends Plugin {
             clearTimeout(this.copyTimer);
             this.copyTimer = null;
         }
+        void this.flushStateSave();
         const dialog = this.dialog;
         this.dialog = null;
         if (dialog) {
@@ -112,11 +302,14 @@ export default class Formula2TikZGraph extends Plugin {
         }
     }
 
-    private openDialog() {
+    private async openDialog() {
+        const state = await this.ensureStateLoaded();
+        if (this.disposed) {
+            return;
+        }
         this.closeDialog();
 
         const i18n = this.i18n;
-        const defaults = DEFAULT_GRAPH_OPTIONS;
         const content = `
 <div class="b3-dialog__content f2t-content">
 <div class="f2t-root">
@@ -130,11 +323,11 @@ export default class Formula2TikZGraph extends Plugin {
             <div class="f2t-pair">
               <label class="f2t-mini-field">
                 <span>${i18n.minLabel}</span>
-                <input class="b3-text-field f2t-number" type="number" step="any" data-f2t="xMin" value="${defaults.xMin}">
+                <input class="b3-text-field f2t-number" type="number" step="any" data-f2t="xMin" value="${state.xMin}">
               </label>
               <label class="f2t-mini-field">
                 <span>${i18n.maxLabel}</span>
-                <input class="b3-text-field f2t-number" type="number" step="any" data-f2t="xMax" value="${defaults.xMax}">
+                <input class="b3-text-field f2t-number" type="number" step="any" data-f2t="xMax" value="${state.xMax}">
               </label>
             </div>
           </fieldset>
@@ -143,11 +336,11 @@ export default class Formula2TikZGraph extends Plugin {
             <div class="f2t-pair">
               <label class="f2t-mini-field">
                 <span>${i18n.minLabel}</span>
-                <input class="b3-text-field f2t-number" type="number" step="any" data-f2t="yMin" value="${defaults.yMin}">
+                <input class="b3-text-field f2t-number" type="number" step="any" data-f2t="yMin" value="${state.yMin}">
               </label>
               <label class="f2t-mini-field">
                 <span>${i18n.maxLabel}</span>
-                <input class="b3-text-field f2t-number" type="number" step="any" data-f2t="yMax" value="${defaults.yMax}">
+                <input class="b3-text-field f2t-number" type="number" step="any" data-f2t="yMax" value="${state.yMax}">
               </label>
             </div>
           </fieldset>
@@ -155,16 +348,17 @@ export default class Formula2TikZGraph extends Plugin {
         <div class="f2t-global-foot">
           <div class="f2t-checks f2t-checks--row">
             <label class="f2t-check">
-              <input type="checkbox" data-f2t="showAxisNumbers" checked>
+              <input type="checkbox" data-f2t="showAxisNumbers" ${state.showAxisNumbers ? "checked" : ""}>
               <span>${i18n.showAxisNumbersLabel}</span>
             </label>
             <label class="f2t-check">
-              <input type="checkbox" data-f2t="showReferenceLines" checked>
+              <input type="checkbox" data-f2t="showReferenceLines" ${state.showReferenceLines ? "checked" : ""}>
               <span>${i18n.showReferenceLinesLabel}</span>
             </label>
           </div>
           <button type="button" class="b3-button b3-button--outline f2t-dark-color" data-f2t="invertColor"
-            aria-pressed="false" title="${i18n.invertColorTip}">${i18n.invertColorLabel}</button>
+            aria-pressed="${state.invertForDarkMode ? "true" : "false"}"
+            title="${i18n.invertColorTip}">${i18n.invertColorLabel}</button>
         </div>
       </div>
       <div class="f2t-message" data-f2t="message" role="status" aria-live="polite"></div>
@@ -176,6 +370,10 @@ export default class Formula2TikZGraph extends Plugin {
         <button type="button" class="b3-button b3-button--outline f2t-copy" data-f2t="copy">${i18n.copy}</button>
       </div>
       <pre class="f2t-output" tabindex="0"><code data-f2t="output"></code></pre>
+      <div class="f2t-preview" data-f2t="preview" hidden>
+        <div class="f2t-preview-title">${i18n.previewLabel}</div>
+        <div class="f2t-preview-canvas" data-f2t="previewCanvas"></div>
+      </div>
     </section>
   </div>
 </div>
@@ -194,6 +392,7 @@ export default class Formula2TikZGraph extends Plugin {
                         this.copyTimer = null;
                     }
                 }
+                void this.flushStateSave();
             },
         });
         this.dialog = dialog;
@@ -208,6 +407,8 @@ export default class Formula2TikZGraph extends Plugin {
         };
         const messageElement = query<HTMLElement>("message");
         const outputElement = query<HTMLElement>("output");
+        const previewElement = query<HTMLElement>("preview");
+        const previewCanvas = query<HTMLElement>("previewCanvas");
         const copyButton = query<HTMLButtonElement>("copy");
         const invertColorButton = query<HTMLButtonElement>("invertColor");
         const xMinInput = query<HTMLInputElement>("xMin");
@@ -219,7 +420,8 @@ export default class Formula2TikZGraph extends Plugin {
         const formulaContainer = query<HTMLElement>("formulas");
 
         const sections: FormulaSectionRefs[] = [];
-        let invertForDarkMode = false;
+        let invertForDarkMode = state.invertForDarkMode;
+        let latestState = state;
         let sectionId = 0;
 
         const setMessage = (text: string, kind?: "error" | "warning" | "hint") => {
@@ -227,9 +429,47 @@ export default class Formula2TikZGraph extends Plugin {
             messageElement.className = kind ? `f2t-message f2t-message--${kind}` : "f2t-message";
         };
 
+        const readBound = (input: HTMLInputElement, fallback: number): number => {
+            const value = input.valueAsNumber;
+            return Number.isFinite(value) ? value : fallback;
+        };
+        const captureState = (): StoredGraphState => {
+            let xMin = readBound(xMinInput, latestState.xMin);
+            let xMax = readBound(xMaxInput, latestState.xMax);
+            let yMin = readBound(yMinInput, latestState.yMin);
+            let yMax = readBound(yMaxInput, latestState.yMax);
+            if (xMin >= xMax) {
+                xMin = latestState.xMin;
+                xMax = latestState.xMax;
+            }
+            if (yMin >= yMax) {
+                yMin = latestState.yMin;
+                yMax = latestState.yMax;
+            }
+            return {
+                version: GRAPH_STATE_VERSION,
+                xMin,
+                xMax,
+                yMin,
+                yMax,
+                showAxisNumbers: showAxisNumbersInput.checked,
+                showReferenceLines: showReferenceLinesInput.checked,
+                invertForDarkMode,
+                formulas: sections.map(section => ({
+                    formula: section.formulaInput.value,
+                    color: section.colorInput.value,
+                    showFormula: section.showFormulaInput.checked,
+                    strokeStyle: section.strokeStyle,
+                })),
+            };
+        };
+
         const update = () => {
+            latestState = captureState();
+            this.queueStateSave(latestState);
             invertColorButton.classList.toggle("is-active", invertForDarkMode);
             invertColorButton.setAttribute("aria-pressed", invertForDarkMode ? "true" : "false");
+            previewElement.classList.toggle("is-dark", invertForDarkMode);
             let hasFormula = false;
             const formulas = sections.map(section => {
                 const selectedColor = section.colorInput.value;
@@ -245,12 +485,15 @@ export default class Formula2TikZGraph extends Plugin {
                 return {
                     formula,
                     color: effectiveColor,
+                    previewColor: selectedColor,
                     showFormula: section.showFormulaInput.checked,
                     strokeStyle: section.strokeStyle,
                 };
             });
             if (!hasFormula) {
                 outputElement.textContent = "";
+                previewCanvas.innerHTML = "";
+                previewElement.hidden = true;
                 copyButton.disabled = true;
                 setMessage(i18n.formulaEmptyHint, "hint");
                 return;
@@ -266,11 +509,15 @@ export default class Formula2TikZGraph extends Plugin {
             });
             if ("error" in result) {
                 outputElement.textContent = "";
+                previewCanvas.innerHTML = "";
+                previewElement.hidden = true;
                 copyButton.disabled = true;
                 setMessage(result.error, "error");
                 return;
             }
             outputElement.textContent = result.tikz;
+            previewCanvas.innerHTML = result.previewSvg;
+            previewElement.hidden = false;
             copyButton.disabled = false;
             setMessage(result.warning || "", result.warning ? "warning" : undefined);
         };
@@ -315,7 +562,12 @@ export default class Formula2TikZGraph extends Plugin {
             }
         }
 
-        function createFormulaSection(initial: { color: string; showFormula: boolean; formula: string; }): FormulaSectionRefs {
+        function createFormulaSection(initial: {
+            color: string;
+            showFormula: boolean;
+            formula: string;
+            strokeStyle?: StrokeStyle;
+        }): FormulaSectionRefs {
             const id = ++sectionId;
             const strokeButtonsHtml = STROKE_OPTIONS.map(option => {
                 const dash = option.dashArray ? ` stroke-dasharray="${option.dashArray}"` : "";
@@ -372,6 +624,7 @@ export default class Formula2TikZGraph extends Plugin {
             const addRow = block.querySelector(".f2t-add-row") as HTMLElement;
             const addButton = block.querySelector(".f2t-add-another") as HTMLButtonElement;
             formulaInput.value = initial.formula;
+            const initialStrokeStyle = initial.strokeStyle || DEFAULT_STROKE_STYLE;
             const refs: FormulaSectionRefs = {
                 block,
                 section,
@@ -380,7 +633,7 @@ export default class Formula2TikZGraph extends Plugin {
                 formulaInput,
                 colorInput,
                 colorValue,
-                strokeStyle: "solid",
+                strokeStyle: initialStrokeStyle,
                 strokeButtons,
                 showFormulaInput,
                 addRow,
@@ -401,7 +654,7 @@ export default class Formula2TikZGraph extends Plugin {
                     update();
                 });
             }
-            setStrokeStyle("solid");
+            setStrokeStyle(initialStrokeStyle);
             formulaInput.addEventListener("input", update);
             colorInput.addEventListener("input", update);
             colorInput.addEventListener("change", update);
@@ -489,6 +742,12 @@ export default class Formula2TikZGraph extends Plugin {
             }, 1500);
         });
 
-        addFormulaSection();
+        for (const formulaState of state.formulas) {
+            const section = createFormulaSection(formulaState);
+            formulaContainer.appendChild(section.block);
+            sections.push(section);
+        }
+        refreshSections();
+        update();
     }
 }

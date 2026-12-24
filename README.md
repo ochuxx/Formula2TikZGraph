@@ -12,8 +12,9 @@ A SiYuan plugin that converts a LaTeX math formula into complete TikZ graph code
 
 1. In the editor, type `/formtotikz` (or run **Formula to TikZ** from the command palette).
 2. Enter a formula in the first formula section, for example `x^2`, `\sqrt{x}`, `\sin(x)` or `\frac{1}{x}`. Use **Add another** below the last section to add more formula sections (up to 5); each section has its own line color and formula visibility toggle. Extra sections can be removed with **Remove**.
-3. Adjust the global options above the formula sections. The right pane updates live with a full LaTeX document from `\documentclass` to `\end{document}`.
+3. Adjust the global options above the formula sections. The right pane updates live with a full LaTeX document from `\documentclass` to `\end{document}` and a small visual preview of the graph.
 4. Use **Copy** to copy the TikZ code into a plugin that compiles TikZ.
+5. The dialog remembers the last global options and formulas you used when you open it again.
 
 ### Global options
 
@@ -21,7 +22,7 @@ A SiYuan plugin that converts a LaTeX math formula into complete TikZ graph code
 * **Range (Y axis)** — minimum and maximum values shown on the y axis. Tick spacing is calculated automatically, so very large or very small intervals do not overcrowd the axes.
 * **Show axis numbers** — toggle the numeric labels on both axes.
 * **Show reference lines** — toggle the light gray background grid.
-* **Line colors for dark mode** — emits inverted colors so dark-mode TikZ renderers display all selected colors correctly.
+* **Line colors for dark mode** — enabled by default; emits inverted colors so dark-mode TikZ renderers display all selected colors correctly.
 
 ### Per-formula options
 

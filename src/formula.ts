@@ -18,10 +18,17 @@ const STROKE_STYLE_PATTERNS: { [key: string]: string; } = {
     "short-dash": "dash pattern=on 3.5pt off 1.5pt",
     "mixed-dash": "dash pattern=on 7pt off 3pt on 3.5pt off 1.5pt",
 };
+const PREVIEW_DASH_PATTERNS: { [key: string]: string; } = {
+    solid: "",
+    "long-dash": "0.247 0.106",
+    "short-dash": "0.124 0.053",
+    "mixed-dash": "0.247 0.106 0.124 0.053",
+};
 
 export interface FormulaSeriesOptions {
     formula: string;
     color: string;
+    previewColor?: string;
     showFormula: boolean;
     strokeStyle?: StrokeStyle;
 }
@@ -39,6 +46,7 @@ export interface MultiFormulaGraphOptions {
 export interface FormulaGraphSuccess {
     ok: true;
     tikz: string;
+    previewSvg: string;
     label: string;
     labels?: string[];
     warning?: string;
@@ -839,6 +847,46 @@ function formatCoord(value: number): string {
     return text === "-0" ? "0" : text;
 }
 
+function formatPreviewCoord(value: number): string {
+    if (!Number.isFinite(value)) {
+        return "0";
+    }
+    const rounded = Math.round(value * 100) / 100;
+    return String(rounded === 0 ? 0 : rounded);
+}
+
+function escapeXml(value: string): string {
+    return value
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&apos;");
+}
+
+const SUPERSCRIPT_CHARS: { [key: string]: string; } = {
+    "0": "⁰",
+    "1": "¹",
+    "2": "²",
+    "3": "³",
+    "4": "⁴",
+    "5": "⁵",
+    "6": "⁶",
+    "7": "⁷",
+    "8": "⁸",
+    "9": "⁹",
+    "-": "⁻",
+    "+": "⁺",
+};
+
+function formatPreviewTickNumber(value: number, step: number): string {
+    return formatTickNumber(value, step)
+        .replace(/\\times/g, "×")
+        .replace(/\^\{([^}]+)\}/g, (_, exponent: string) => {
+            return exponent.split("").map(char => SUPERSCRIPT_CHARS[char] || char).join("");
+        });
+}
+
 interface CanvasPoint {
     x: number;
     y: number;
@@ -858,14 +906,174 @@ interface PreparedSeries {
     expression: ExprNode;
     label: string;
     color: string;
+    previewColor: string;
     showFormula: boolean;
     strokeStyle: StrokeStyle;
+}
+
+function buildPreviewSvg(params: {
+    series: PreparedSeries[];
+    options: MultiFormulaGraphOptions;
+    seriesSegments: CanvasPoint[][][];
+    xTicks: number[];
+    yTicks: number[];
+    xStep: number;
+    yStep: number;
+    width: number;
+    height: number;
+    mapX: (x: number) => number;
+    mapY: (y: number) => number;
+}): string {
+    const {
+        series,
+        options,
+        seriesSegments,
+        xTicks,
+        yTicks,
+        xStep,
+        yStep,
+        width,
+        height,
+        mapX,
+        mapY,
+    } = params;
+    const padLeft = 0.75;
+    const padRight = 0.3;
+    const padTop = 0.25;
+    const padBottom = 0.55;
+    const toSvgY = (y: number) => height - y;
+    const xAxisValue = options.yMin <= 0 && options.yMax >= 0 ? 0 : options.yMin > 0 ? options.yMin : options.yMax;
+    const yAxisValue = options.xMin <= 0 && options.xMax >= 0 ? 0 : options.xMin > 0 ? options.xMin : options.xMax;
+    const axisY = mapY(xAxisValue);
+    const axisX = mapX(yAxisValue);
+    const axisSvgY = toSvgY(axisY);
+    const parts: string[] = [];
+    parts.push(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-padLeft} ${-padTop} ${width + padLeft + padRight} ${
+            height + padTop + padBottom
+        }" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false">`,
+    );
+    parts.push(
+        `<defs><clipPath id="f2t-preview-clip"><rect x="0" y="0" width="${width}" height="${height}"></rect></clipPath>` +
+            "<marker id=\"f2t-preview-arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerUnits=\"userSpaceOnUse\" " +
+            "markerWidth=\"0.32\" markerHeight=\"0.32\" orient=\"auto-start-reverse\">" +
+            "<path d=\"M 0 0 L 10 5 L 0 10 z\" class=\"f2t-preview-arrowhead\"></path></marker></defs>",
+    );
+    if (options.showReferenceLines) {
+        parts.push("<g class=\"f2t-preview-grid\">");
+        for (const value of xTicks) {
+            const px = formatPreviewCoord(mapX(value));
+            parts.push(`<line x1="${px}" y1="0" x2="${px}" y2="${height}" stroke-width="0.014"></line>`);
+        }
+        for (const value of yTicks) {
+            const py = formatPreviewCoord(toSvgY(mapY(value)));
+            parts.push(`<line x1="0" y1="${py}" x2="${width}" y2="${py}" stroke-width="0.014"></line>`);
+        }
+        parts.push("</g>");
+    }
+    parts.push("<g class=\"f2t-preview-axes\">");
+    parts.push(
+        `<line x1="0" y1="${formatPreviewCoord(axisSvgY)}" x2="${width}" y2="${formatPreviewCoord(axisSvgY)}" ` +
+            "stroke-width=\"0.03\" marker-end=\"url(#f2t-preview-arrow)\"></line>",
+    );
+    parts.push(
+        `<line x1="${formatPreviewCoord(axisX)}" y1="${height}" x2="${formatPreviewCoord(axisX)}" y2="0" ` +
+            "stroke-width=\"0.03\" marker-end=\"url(#f2t-preview-arrow)\"></line>",
+    );
+    parts.push(
+        `<text x="${formatPreviewCoord(width + 0.04)}" y="${formatPreviewCoord(axisSvgY + 0.34)}" ` +
+            "font-size=\"0.27\" font-style=\"italic\" class=\"f2t-preview-axis-label\">x</text>",
+    );
+    parts.push(
+        `<text x="${formatPreviewCoord(axisX - 0.08)}" y="0.3" text-anchor="end" ` +
+            "font-size=\"0.27\" font-style=\"italic\" class=\"f2t-preview-axis-label\">y</text>",
+    );
+    parts.push("</g>");
+    const xLabelAbove = axisY > height * 0.82;
+    const xLabelY = xLabelAbove ? axisSvgY - 0.26 : axisSvgY + 0.38;
+    const yLabelOnLeft = axisX < width * 0.82;
+    parts.push("<g class=\"f2t-preview-ticks\">");
+    for (const value of xTicks) {
+        const x = formatPreviewCoord(mapX(value));
+        parts.push(
+            `<line x1="${x}" y1="${formatPreviewCoord(axisSvgY - 0.08)}" x2="${x}" y2="${
+                formatPreviewCoord(axisSvgY + 0.08)
+            }" stroke-width="0.018"></line>`,
+        );
+        if (options.showAxisNumbers && value !== 0) {
+            parts.push(
+                `<text x="${x}" y="${formatPreviewCoord(xLabelY)}" text-anchor="middle" font-size="0.21" ` +
+                    `class="f2t-preview-tick-label">${formatPreviewTickNumber(value, xStep)}</text>`,
+            );
+        }
+    }
+    for (const value of yTicks) {
+        const tickY = toSvgY(mapY(value));
+        const y = formatPreviewCoord(tickY);
+        parts.push(
+            `<line x1="${formatPreviewCoord(axisX - 0.08)}" y1="${y}" x2="${
+                formatPreviewCoord(axisX + 0.08)
+            }" y2="${y}" stroke-width="0.018"></line>`,
+        );
+        if (options.showAxisNumbers && value !== 0) {
+            const labelX = yLabelOnLeft ? axisX - 0.16 : axisX + 0.16;
+            parts.push(
+                `<text x="${formatPreviewCoord(labelX)}" y="${formatPreviewCoord(tickY + 0.08)}" ` +
+                    `text-anchor="${yLabelOnLeft ? "end" : "start"}" font-size="0.21" ` +
+                    `class="f2t-preview-tick-label">${formatPreviewTickNumber(value, yStep)}</text>`,
+            );
+        }
+    }
+    parts.push("</g>");
+    if (seriesSegments.some(segments => segments.length > 0)) {
+        parts.push("<g class=\"f2t-preview-curves\" clip-path=\"url(#f2t-preview-clip)\">");
+        for (let index = 0; index < series.length; index++) {
+            const segments = seriesSegments[index];
+            if (!segments || segments.length === 0) {
+                continue;
+            }
+            const pathData = segments.map(segment => {
+                return segment.map((point, pointIndex) => {
+                    return `${pointIndex === 0 ? "M" : "L"}${formatPreviewCoord(point.x)} ${
+                        formatPreviewCoord(toSvgY(point.y))
+                    }`;
+                }).join(" ");
+            }).join(" ");
+            const dashPattern = PREVIEW_DASH_PATTERNS[series[index].strokeStyle];
+            const dashAttribute = dashPattern ? ` stroke-dasharray="${dashPattern}"` : "";
+            parts.push(
+                `<path d="${pathData}" fill="none" stroke="#${series[index].previewColor}" ` +
+                    `stroke-width="0.042" stroke-linecap="round" stroke-linejoin="round"${dashAttribute}></path>`,
+            );
+        }
+        parts.push("</g>");
+    }
+    const labelParts: string[] = [];
+    let labelIndex = 0;
+    for (let index = 0; index < series.length; index++) {
+        if (!series[index].showFormula) {
+            continue;
+        }
+        const labelY = 0.35 + labelIndex * 0.42;
+        labelParts.push(
+            `<text x="0.35" y="${formatPreviewCoord(labelY + 0.2)}" fill="#${series[index].previewColor}" ` +
+                `font-size="0.26" font-style="italic" class="f2t-preview-formula-label">${
+                    escapeXml(series[index].label)
+                }</text>`,
+        );
+        labelIndex++;
+    }
+    if (labelParts.length > 0) {
+        parts.push("<g class=\"f2t-preview-labels\">", ...labelParts, "</g>");
+    }
+    parts.push("</svg>");
+    return parts.join("");
 }
 
 function renderTikZ(
     series: PreparedSeries[],
     options: MultiFormulaGraphOptions,
-): { tikz: string; warning?: string; } {
+): { tikz: string; previewSvg: string; warning?: string; } {
     const width = 12;
     const height = 7.5;
     const samples = 360;
@@ -928,6 +1136,22 @@ function renderTikZ(
         }
     }
 
+    const inRange = (value: number) => value >= options.yMin && value <= options.yMax;
+    const boundaryIntersection = (
+        from: { x: number; y: number; },
+        to: { x: number; y: number; },
+    ): CanvasPoint | null => {
+        const outside = inRange(from.y) ? to : from;
+        const boundaryY = outside.y < options.yMin ? options.yMin : options.yMax;
+        if (from.y === to.y) {
+            return null;
+        }
+        const t = (boundaryY - from.y) / (to.y - from.y);
+        if (!Number.isFinite(t) || t < 0 || t > 1) {
+            return null;
+        }
+        return {x: mapX(from.x + (to.x - from.x) * t), y: mapY(boundaryY)};
+    };
     const sampleSeries = (expression: ExprNode): CanvasPoint[][] => {
         const segments: CanvasPoint[][] = [];
         let current: CanvasPoint[] = [];
@@ -937,21 +1161,44 @@ function renderTikZ(
             }
             current = [];
         };
+        let previous: { x: number; y: number; } | null = null;
         for (let i = 0; i <= samples; i++) {
             const x = options.xMin + (options.xMax - options.xMin) * (i / samples);
             const y = evaluate(expression, x);
-            if (!Number.isFinite(y) || y < options.yMin || y > options.yMax) {
+            if (!Number.isFinite(y)) {
                 flush();
+                previous = null;
                 continue;
             }
-            const point: CanvasPoint = {x: mapX(x), y: mapY(y)};
-            if (current.length > 0) {
-                const previous = current[current.length - 1];
-                if (Math.abs(point.y - previous.y) > height * 0.65) {
-                    flush();
+            if (inRange(y)) {
+                const point: CanvasPoint = {x: mapX(x), y: mapY(y)};
+                if (previous && !inRange(previous.y)) {
+                    const boundary = boundaryIntersection(previous, {x, y});
+                    if (
+                        boundary && current.length === 0 &&
+                        (Math.abs(boundary.x - point.x) > 1e-9 || Math.abs(boundary.y - point.y) > 1e-9)
+                    ) {
+                        current.push(boundary);
+                    }
                 }
+                if (previous && inRange(previous.y) && current.length > 0) {
+                    const last = current[current.length - 1];
+                    if (Math.abs(point.y - last.y) > height * 0.65) {
+                        flush();
+                    }
+                }
+                current.push(point);
+            } else if (previous && inRange(previous.y)) {
+                const boundary = boundaryIntersection(previous, {x, y});
+                if (boundary) {
+                    const last = current[current.length - 1];
+                    if (!last || Math.abs(boundary.x - last.x) > 1e-9 || Math.abs(boundary.y - last.y) > 1e-9) {
+                        current.push(boundary);
+                    }
+                }
+                flush();
             }
-            current.push(point);
+            previous = {x, y};
         }
         flush();
         return segments;
@@ -1024,11 +1271,25 @@ function renderTikZ(
         "",
     ].join("\n");
 
+    const previewSvg = buildPreviewSvg({
+        series,
+        options,
+        seriesSegments,
+        xTicks,
+        yTicks,
+        xStep,
+        yStep,
+        width,
+        height,
+        mapX,
+        mapY,
+    });
+
     let warning: string | undefined;
     if (!hasVisibleCurve) {
         warning = "The curve has no visible points in the selected domain and range.";
     }
-    return {tikz, warning};
+    return {tikz, previewSvg, warning};
 }
 
 export function convertFormulasToTikZ(options: MultiFormulaGraphOptions): FormulaGraphResult {
@@ -1056,6 +1317,7 @@ export function convertFormulasToTikZ(options: MultiFormulaGraphOptions): Formul
                     expression,
                     label: prepared.label,
                     color: normalizeColor(entry.color),
+                    previewColor: normalizeColor(entry.previewColor || entry.color),
                     showFormula: Boolean(entry.showFormula),
                     strokeStyle: normalizeStrokeStyle(entry.strokeStyle),
                 });
@@ -1071,6 +1333,7 @@ export function convertFormulasToTikZ(options: MultiFormulaGraphOptions): Formul
         const result: FormulaGraphSuccess = {
             ok: true,
             tikz: rendered.tikz,
+            previewSvg: rendered.previewSvg,
             label: preparedSeries[0].label,
             labels: preparedSeries.map(item => item.label),
         };

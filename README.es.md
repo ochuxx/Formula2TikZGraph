@@ -12,8 +12,9 @@ Un plugin de SiYuan que convierte una fórmula matemática de LaTeX en código T
 
 1. En el editor, escribe `/formtotikz` (o ejecuta **Formula to TikZ** desde la paleta de comandos).
 2. Escribe una fórmula en la primera sección de fórmula, por ejemplo `x^2`, `\sqrt{x}`, `\sin(x)` o `\frac{1}{x}`. Usa **Add another** debajo de la última sección para añadir más secciones de fórmula (hasta 5); cada sección tiene su propio color de línea y opción para mostrar u ocultar su fórmula. Las secciones extra se pueden quitar con **Remove**.
-3. Ajusta las opciones globales que están arriba de las secciones de fórmula. El panel derecho se actualiza en vivo con un documento LaTeX completo desde `\documentclass` hasta `\end{document}`.
+3. Ajusta las opciones globales que están arriba de las secciones de fórmula. El panel derecho se actualiza en vivo con un documento LaTeX completo desde `\documentclass` hasta `\end{document}` y una pequeña vista previa visual de la gráfica.
 4. Usa **Copy** para copiar el código TikZ en un plugin que compile TikZ.
+5. El diálogo recuerda las últimas opciones globales y fórmulas usadas al volver a abrirlo.
 
 ### Opciones globales
 
@@ -21,7 +22,7 @@ Un plugin de SiYuan que convierte una fórmula matemática de LaTeX en código T
 * **Range (Y axis)** — valores mínimo y máximo que se muestran en el eje y. El espaciado de las marcas se calcula automáticamente para que intervalos muy grandes o muy pequeños no saturen los ejes.
 * **Show axis numbers** — muestra u oculta las etiquetas numéricas de ambos ejes.
 * **Show reference lines** — muestra u oculta la cuadrícula gris de referencia.
-* **Line colors for dark mode** — emite los colores invertidos para que los renderizadores TikZ en modo oscuro muestren correctamente todos los colores seleccionados.
+* **Line colors for dark mode** — activada por defecto; emite los colores invertidos para que los renderizadores TikZ en modo oscuro muestren correctamente todos los colores seleccionados.
 
 ### Opciones de cada fórmula
 

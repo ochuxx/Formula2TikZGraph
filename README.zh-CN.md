@@ -12,8 +12,9 @@
 
 1. 在编辑器中输入 `/formtotikz`（或在命令面板中执行 **Formula to TikZ**）。
 2. 在第一个公式区块中输入公式，例如 `x^2`、`\sqrt{x}`、`\sin(x)` 或 `\frac{1}{x}`。点击最后一个区块下方的 **Add another** 可添加更多公式区块（最多 5 个）；每个区块都有自己的线条颜色和公式显示开关，多余的区块可用 **Remove** 移除。
-3. 在上方的全局选项中调整设置，右侧会实时显示从 `\documentclass` 到 `\end{document}` 的完整 LaTeX 文档。
+3. 在上方的全局选项中调整设置，右侧会实时显示从 `\documentclass` 到 `\end{document}` 的完整 LaTeX 文档以及图形的小型可视化预览。
 4. 点击 **Copy** 复制 TikZ 代码，粘贴到支持编译 TikZ 的插件中。
+5. 再次打开对话框时会保留上次使用的全局选项和公式。
 
 ### 全局选项
 
@@ -21,7 +22,7 @@
 * **Range (Y axis)**：Y 轴显示的最小值与最大值。刻度间距会自动计算，大范围也不会导致刻度数字拥挤。
 * **Show axis numbers**：是否显示坐标轴数字。
 * **Show reference lines**：是否显示浅灰色参考网格线。
-* **Line colors for dark mode**：输出反相后的颜色，使深色模式 TikZ 渲染器正确显示所有所选颜色。
+* **Line colors for dark mode**：默认开启；输出反相后的颜色，使深色模式 TikZ 渲染器正确显示所有所选颜色。
 
 ### 每个公式的选项
 

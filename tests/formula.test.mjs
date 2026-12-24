@@ -43,6 +43,11 @@ function plotCoordinates(tikz) {
         .join("|");
 }
 
+function curvePoints(tikz) {
+    return [...plotCoordinates(tikz).matchAll(/\((-?[\d.]+),(-?[\d.]+)\)/g)]
+        .map(match => ({x: Number(match[1]), y: Number(match[2])}));
+}
+
 test("generates a complete standalone TikZ document for x^2", () => {
     const result = convert();
     assert.match(result.tikz, /^\\documentclass\[tikz,border=12pt\]\{standalone\}/);
@@ -122,6 +127,58 @@ test("supports logarithms with explicit bases", () => {
     assert.match(nonPositiveBase.warning, /no visible points/);
 });
 
+test("generates an SVG preview that follows the graph options", () => {
+    const result = convert({formula: "x^2", showReferenceLines: true, showAxisNumbers: true});
+    assert.match(result.previewSvg, /^<svg /);
+    assert.match(result.previewSvg, /class="f2t-preview-grid"/);
+    assert.match(result.previewSvg, /class="f2t-preview-curves"/);
+    assert.match(result.previewSvg, /stroke="#2563EB"/);
+    assert.match(result.previewSvg, /f2t-preview-tick-label/);
+    assert.match(result.previewSvg, /f\(x\) = x\^2/);
+
+    const minimal = convert({
+        formula: "x",
+        showReferenceLines: false,
+        showAxisNumbers: false,
+        showFormula: false,
+    });
+    assert.doesNotMatch(minimal.previewSvg, /f2t-preview-grid/);
+    assert.doesNotMatch(minimal.previewSvg, /f2t-preview-tick-label/);
+    assert.doesNotMatch(minimal.previewSvg, /f2t-preview-formula-label/);
+
+    const multiple = convertFormulasToTikZ({
+        formulas: [
+            {formula: "x", color: "#ff0000", showFormula: false, strokeStyle: "long-dash"},
+            {formula: "x^2", color: "#00ff00", showFormula: true, strokeStyle: "short-dash"},
+        ],
+        xMin: -10,
+        xMax: 10,
+        yMin: -10,
+        yMax: 10,
+        showAxisNumbers: true,
+        showReferenceLines: true,
+    });
+    assert.equal(multiple.ok, true, multiple.ok ? "" : multiple.error);
+    assert.match(multiple.previewSvg, /stroke="#FF0000"/);
+    assert.match(multiple.previewSvg, /stroke-dasharray="0\.247 0\.106"/);
+    assert.match(multiple.previewSvg, /stroke="#00FF00"/);
+    assert.match(multiple.previewSvg, /stroke-dasharray="0\.124 0\.053"/);
+
+    const previewTint = convertFormulasToTikZ({
+        formulas: [{formula: "x", color: "#FF0000", previewColor: "#0000FF", showFormula: true}],
+        xMin: -10,
+        xMax: 10,
+        yMin: -10,
+        yMax: 10,
+        showAxisNumbers: true,
+        showReferenceLines: true,
+    });
+    assert.equal(previewTint.ok, true, previewTint.ok ? "" : previewTint.error);
+    assert.match(previewTint.tikz, /\\definecolor\{plotcolor\}\{HTML\}\{FF0000\}/);
+    assert.match(previewTint.previewSvg, /stroke="#0000FF"/);
+    assert.match(previewTint.previewSvg, /fill="#0000FF"/);
+});
+
 test("handles constant formulas and optional assignments", () => {
     const constant = convert({formula: "3"});
     assert.match(constant.tikz, /\{\$f\(x\) = 3\$\};/);
@@ -181,6 +238,26 @@ test("adapts tick spacing for large domains and ranges", () => {
     assert.match(result.tikz, /\{\$10000\$\}/);
     assert.match(result.tikz, /\{\$-40000\$\}/);
     assert.ok((result.tikz.match(/font=\\scriptsize/g) || []).length <= 24);
+});
+
+test("clips curves exactly at the plot boundary", () => {
+    const top = convert({formula: "x^4", xMin: -10, xMax: 10, yMin: -10, yMax: 100});
+    const topPoints = curvePoints(top.tikz);
+    const topEdge = topPoints.filter(point => Math.abs(point.y - 7.5) < 1e-9);
+    assert.equal(topEdge.length, 2);
+    assert.ok(Math.abs(topEdge[0].x - 4.103) < 0.002);
+    assert.ok(Math.abs(topEdge[1].x - 7.897) < 0.002);
+    for (const point of topPoints) {
+        assert.ok(point.x >= -1e-9 && point.x <= 12 + 1e-9);
+        assert.ok(point.y >= -1e-9 && point.y <= 7.5 + 1e-9);
+    }
+
+    const bottom = convert({formula: "-x^4", xMin: -10, xMax: 10, yMin: -100, yMax: 10});
+    const bottomPoints = curvePoints(bottom.tikz);
+    const bottomEdge = bottomPoints.filter(point => Math.abs(point.y) < 1e-9);
+    assert.equal(bottomEdge.length, 2);
+    assert.ok(Math.abs(bottomEdge[0].x - 4.103) < 0.002);
+    assert.ok(Math.abs(bottomEdge[1].x - 7.897) < 0.002);
 });
 
 test("splits curves at discontinuities", () => {
@@ -353,8 +430,17 @@ test("slash command and i18n keys are present", () => {
     const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
     assert.match(indexSource, /protyleSlash/);
     assert.match(indexSource, /filter:\s*\[\s*"formtotikz"/);
+    assert.match(indexSource, /xlink:href="#iconMath"/);
+    assert.match(indexSource, /data-f2t="preview"/);
+    assert.match(indexSource, /result\.previewSvg/);
+    assert.match(indexSource, /previewElement\.classList\.toggle\("is-dark"/);
+    assert.match(indexSource, /previewColor:\s*selectedColor/);
+    assert.match(indexSource, /invertForDarkMode:\s*true/);
+    assert.match(indexSource, /GRAPH_STATE_VERSION/);
     assert.match(indexSource, /addCommand/);
     assert.match(indexSource, /convertFormulasToTikZ/);
+    assert.match(indexSource, /loadData\(GRAPH_STATE_STORAGE\)/);
+    assert.match(indexSource, /saveData\(GRAPH_STATE_STORAGE/);
     assert.match(indexSource, /invertHexColor/);
     assert.match(indexSource, /data-f2t="invertColor"/);
     assert.match(indexSource, /MAX_FORMULAS/);
@@ -381,6 +467,8 @@ test("slash command and i18n keys are present", () => {
     assert.equal(en.showAxisNumbersLabel, "Show axis numbers");
     assert.equal(en.showReferenceLinesLabel, "Show reference lines");
     assert.equal(en.showFormulaLabel, "Show formula");
+    assert.equal(en.previewLabel, "Preview");
+    assert.equal(zh.previewLabel, "预览");
     assert.equal(en.globalOptionsLabel, "Graph options");
     assert.equal(en.addAnother, "Add another");
     assert.equal(en.remove, "Remove");

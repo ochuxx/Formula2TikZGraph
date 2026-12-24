@@ -1,6 +1,6 @@
 {
   "name": "Formula2TikZGraph",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "A SiYuan plugin that converts LaTeX math formulas into TikZ graph code diagrams. Designed to work alongside plugins that enable writing or rendering TikZ.",
   "main": "index.js",
   "scripts": {
