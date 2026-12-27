@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.3.0
+
+* Added a per-section line width control below **Stroke style**.
+* Added support for non-function relations such as `x=1` and `x=f(y)`, plus coordinate points written as `(x, y)`.
+* Fixed odd roots and odd-denominator rational powers on negative values, such as `x^(1/3)` and `\sqrt[3]{x}`.
+* Added a green **Compile** button next to **Copy** that compiles through the `siyuan-embed-tikz` plugin, with a download notice when that plugin is unavailable.
+* Added hexadecimal color editing next to each color picker.
+* Added per-section show/hide eye buttons, red **Remove** styling, and yellow highlighting for hidden sections.
+* Increased the maximum number of formula sections to 15 and arranged formula labels in columns of five.
+* Automatically numbered functions in order as `f(x)`, `f_1(x)`, `f_2(x)`, … while keeping non-function labels as written.
+* Added a six-dot drag handle at the top of each section to reorder formulas and update labels.
+* Normalized multi-digit logarithm bases such as `\log_10` to `\log_{10}` in labels and improved steep curve clipping near discontinuities.
+
 ## v0.2.0
 
 * Curves are now clipped exactly against the plot boundaries instead of stopping at the last sampled point inside the view.

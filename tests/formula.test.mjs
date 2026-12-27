@@ -16,11 +16,15 @@ new Function("exports", "module", "require", compiled)(formulaModule.exports, fo
 });
 const {
     DEFAULT_GRAPH_OPTIONS,
+    DEFAULT_LINE_WIDTH,
     MAX_FORMULAS,
+    MAX_LINE_WIDTH,
+    MIN_LINE_WIDTH,
     convertFormulaToTikZ,
     convertFormulasToTikZ,
     getNiceTicks,
     invertHexColor,
+    normalizeLineWidth,
 } = formulaModule.exports;
 
 function options(overrides = {}) {
@@ -185,7 +189,7 @@ test("handles constant formulas and optional assignments", () => {
     assert.match(constant.tikz, /plot coordinates/);
 
     const assigned = convert({formula: "y = x^2"});
-    assert.match(assigned.tikz, /\{\$y = x\^2\$\};/);
+    assert.match(assigned.tikz, /\{\$f\(x\) = x\^2\$\};/);
 
     const declared = convert({formula: "f(x)=\\sqrt{x}"});
     assert.match(declared.tikz, /\{\$f\(x\) = \\sqrt\{x\}\$\};/);
@@ -335,7 +339,7 @@ test("supports multiple formulas with independent colors and stacked labels", ()
     );
     assert.match(
         result.tikz,
-        /\\node\[anchor=north west, inner sep=2pt, font=\\small, text=plotcolor2\] at \(0\.35,6\.73\) \{\$f\(x\) = x\^2\$\};/,
+        /\\node\[anchor=north west, inner sep=2pt, font=\\small, text=plotcolor2\] at \(0\.35,6\.73\) \{\$f_1\(x\) = x\^2\$\};/,
     );
     assert.doesNotMatch(result.tikz, /\{\$f\(x\) = 3\$\}/);
     assert.doesNotMatch(result.tikz, /text=plotcolor3/);
@@ -369,7 +373,7 @@ test("supports multiple formulas with independent colors and stacked labels", ()
         showReferenceLines: true,
     });
     assert.equal(six.ok, false);
-    assert.match(six.error, /maximum of 5 formulas/i);
+    assert.match(six.error, /maximum of 15 formulas/i);
 
     const blankFirstInvalidSecond = convertFormulasToTikZ({
         formulas: [
@@ -473,6 +477,232 @@ test("slash command and i18n keys are present", () => {
     assert.equal(en.addAnother, "Add another");
     assert.equal(en.remove, "Remove");
     assert.equal(en.formulaSectionTitle, "Formula ${number}");
+});
+
+test("supports non-function equations, vertical lines and coordinate points", () => {
+    const vertical = convert({formula: "x=1", showFormula: true});
+    assert.match(vertical.tikz, /\{\$x=1\$\};/);
+    const verticalPoints = curvePoints(vertical.tikz);
+    assert.ok(verticalPoints.length > 100);
+    for (const point of verticalPoints) {
+        assert.ok(Math.abs(point.x - 6.6) < 1e-9);
+    }
+    assert.ok(verticalPoints.some(point => point.y === 0));
+    assert.ok(verticalPoints.some(point => point.y === 7.5));
+
+    const spaced = convert({formula: "x = 5", showFormula: true});
+    assert.match(spaced.tikz, /\{\$x = 5\$\};/);
+    for (const point of curvePoints(spaced.tikz)) {
+        assert.ok(Math.abs(point.x - 9) < 1e-9);
+    }
+
+    const diagonal = convert({formula: "x=y", showFormula: true});
+    assert.match(diagonal.tikz, /\{\$x=y\$\};/);
+    const diagonalPoints = curvePoints(diagonal.tikz);
+    assert.ok(diagonalPoints.some(point => point.x === 0 && point.y === 0));
+    assert.ok(diagonalPoints.some(point => point.x === 12 && point.y === 7.5));
+
+    const point = convert({formula: "(2,3)", showFormula: true});
+    assert.match(point.tikz, /\{\$\(2,3\)\$\};/);
+    assert.match(point.tikz, /\\fill\[plotcolor\] \(7\.2,4\.875\) circle \(2\.4pt\);/);
+    assert.doesNotMatch(point.tikz, /plot coordinates/);
+    assert.match(point.previewSvg, /<circle cx="7\.2" cy="2\.6[23]"/);
+    assert.match(point.previewSvg, />\(2,3\)<\/text>/);
+
+    const computedPoint = convert({formula: "(-2,-3)"});
+    assert.match(computedPoint.tikz, /\\fill\[plotcolor\] \(4\.8,2\.625\)/);
+
+    const outside = convert({formula: "(20,0)"});
+    assert.match(outside.warning, /no visible points/);
+    assert.doesNotMatch(outside.tikz, /\\fill\[plotcolor\]/);
+});
+
+test("plots odd roots and fractional powers on negative values", () => {
+    const odd = convert({formula: "x^(1/3)"});
+    const oddPoints = curvePoints(odd.tikz);
+    assert.ok(oddPoints.some(point => point.x < 5.9 && point.y < 3.6));
+    assert.ok(oddPoints.some(point => point.x > 6.1 && point.y > 3.9));
+    assert.equal(plotCoordinates(convert({formula: "\\sqrt[3]{x}"}).tikz), plotCoordinates(odd.tikz));
+
+    const even = convert({formula: "x^(1/2)"});
+    for (const point of curvePoints(even.tikz)) {
+        assert.ok(point.x >= 6 - 1e-9);
+    }
+
+    const cubeAtMinus8 = convert({formula: "(-8)^(1/3)"});
+    for (const point of curvePoints(cubeAtMinus8.tikz)) {
+        assert.ok(Math.abs(point.y - 3) < 1e-9);
+    }
+});
+
+test("normalizes multi-digit log bases and clips steep curves to the boundary", () => {
+    const log10 = convert({formula: "\\log_10(x)", xMin: -10, xMax: 10, yMin: -5, yMax: 5});
+    assert.match(log10.tikz, /\{\$f\(x\) = \\log_\{10\}\(x\)\$\};/);
+    assert.doesNotMatch(log10.tikz, /\\log_10/);
+    const points = curvePoints(log10.tikz);
+    assert.ok(points.some(point => point.y <= 1e-9 && Math.abs(point.x - 6) < 0.05));
+    assert.ok(points.some(point => point.x > 11.9 && Math.abs(point.y - 4.5) < 0.05));
+
+    const absoluteLog = convert({formula: "|\\log_10(x)|", xMin: -10, xMax: 10, yMin: -5, yMax: 5});
+    const absolutePoints = curvePoints(absoluteLog.tikz);
+    assert.ok(absolutePoints.some(point => point.y >= 7.5 - 1e-9 && Math.abs(point.x - 6) < 0.05));
+
+    const explicit = convert({formula: "x = \\log_10(y)", showFormula: true});
+    assert.match(explicit.tikz, /\{\$x = \\log_\{10\}\(y\)\$\};/);
+
+    const braced = convert({formula: "\\log_{10}(x)"});
+    assert.match(braced.tikz, /\{\$f\(x\) = \\log_\{10\}\(x\)\$\};/);
+    const singleDigit = convert({formula: "\\log_2(x)"});
+    assert.match(singleDigit.tikz, /\{\$f\(x\) = \\log_2\(x\)\$\};/);
+});
+
+test("supports per-formula line widths", () => {
+    const result = convertFormulasToTikZ({
+        formulas: [
+            {formula: "x", color: "#2563eb", showFormula: false, lineWidth: 2.4},
+            {formula: "x", color: "#dc2626", showFormula: false, lineWidth: 0.6},
+            {formula: "x", color: "#16a34a", showFormula: false, lineWidth: 999},
+            {formula: "x", color: "#7c3aed", showFormula: false, lineWidth: "nope"},
+        ],
+        xMin: -10,
+        xMax: 10,
+        yMin: -10,
+        yMax: 10,
+        showAxisNumbers: true,
+        showReferenceLines: true,
+    });
+    assert.equal(result.ok, true, result.ok ? "" : result.error);
+    assert.match(result.tikz, /\\draw\[plotcolor, line width=2\.4pt\]/);
+    assert.match(result.tikz, /\\draw\[plotcolor2, line width=0\.6pt\]/);
+    assert.match(result.tikz, /\\draw\[plotcolor3, line width=5pt\]/);
+    assert.match(result.tikz, /\\draw\[plotcolor4, line width=1\.2pt\]/);
+    assert.match(result.previewSvg, /stroke-width="0\.084"/);
+    assert.match(result.previewSvg, /stroke-width="0\.021"/);
+
+    assert.equal(normalizeLineWidth(0), MIN_LINE_WIDTH);
+    assert.equal(normalizeLineWidth(999), MAX_LINE_WIDTH);
+    assert.equal(normalizeLineWidth(undefined), DEFAULT_LINE_WIDTH);
+});
+
+test("auto-names functions in order and keeps non-function labels as written", () => {
+    const result = convertFormulasToTikZ({
+        formulas: [
+            {formula: "x=5", color: "#2563eb", showFormula: true},
+            {formula: "x^2", color: "#dc2626", showFormula: true},
+            {formula: "(2,3)", color: "#16a34a", showFormula: true},
+            {formula: "g(x)=\\sin(x)", color: "#d97706", showFormula: true},
+            {formula: "y=x^3", color: "#7c3aed", showFormula: true},
+        ],
+        xMin: -10,
+        xMax: 10,
+        yMin: -10,
+        yMax: 10,
+        showAxisNumbers: true,
+        showReferenceLines: true,
+    });
+    assert.equal(result.ok, true, result.ok ? "" : result.error);
+    assert.deepEqual(result.labels, [
+        "x=5",
+        "f(x) = x^2",
+        "(2,3)",
+        "f_1(x) = \\sin(x)",
+        "f_2(x) = x^3",
+    ]);
+
+    const reordered = convertFormulasToTikZ({
+        formulas: [
+            {formula: "x^3", color: "#2563eb", showFormula: true},
+            {formula: "x^2", color: "#dc2626", showFormula: true},
+        ],
+        xMin: -10,
+        xMax: 10,
+        yMin: -10,
+        yMax: 10,
+        showAxisNumbers: true,
+        showReferenceLines: true,
+    });
+    assert.equal(reordered.ok, true, reordered.ok ? "" : reordered.error);
+    assert.deepEqual(reordered.labels, ["f(x) = x^3", "f_1(x) = x^2"]);
+
+    const hidden = convertFormulasToTikZ({
+        formulas: [
+            {formula: "x", color: "#2563eb", showFormula: true, visible: true},
+            {formula: "x^2", color: "#dc2626", showFormula: true, visible: false},
+        ],
+        xMin: -10,
+        xMax: 10,
+        yMin: -10,
+        yMax: 10,
+        showAxisNumbers: true,
+        showReferenceLines: true,
+    });
+    assert.equal(hidden.ok, true, hidden.ok ? "" : hidden.error);
+    assert.deepEqual(hidden.labels, ["f(x) = x"]);
+    assert.doesNotMatch(hidden.tikz, /plotcolor2/);
+});
+
+test("lays out formula labels in columns of five and supports fifteen formulas", () => {
+    assert.equal(MAX_FORMULAS, 15);
+    const result = convertFormulasToTikZ({
+        formulas: Array.from({length: MAX_FORMULAS}, (_, index) => ({
+            formula: `x+${index}`,
+            color: "#2563eb",
+            showFormula: true,
+        })),
+        xMin: -10,
+        xMax: 10,
+        yMin: -10,
+        yMax: 10,
+        showAxisNumbers: true,
+        showReferenceLines: true,
+    });
+    assert.equal(result.ok, true, result.ok ? "" : result.error);
+    assert.equal(result.labels[0], "f(x) = x+0");
+    assert.equal(result.labels[9], "f_9(x) = x+9");
+    assert.equal(result.labels[10], "f_{10}(x) = x+10");
+    assert.equal(result.labels[14], "f_{14}(x) = x+14");
+    assert.match(result.tikz, /text=plotcolor\] at \(0\.35,7\.15\) \{\$f\(x\) = x\+0\$\};/);
+    assert.match(result.tikz, /text=plotcolor5\] at \(0\.35,5\.47\) \{\$f_4\(x\) = x\+4\$\};/);
+    assert.match(result.tikz, /text=plotcolor6\] at \(4\.35,7\.15\) \{\$f_5\(x\) = x\+5\$\};/);
+    assert.match(result.tikz, /text=plotcolor11\] at \(8\.35,7\.15\) \{\$f_\{10\}\(x\) = x\+10\$\};/);
+    assert.match(result.tikz, /text=plotcolor15\] at \(8\.35,5\.47\) \{\$f_\{14\}\(x\) = x\+14\$\};/);
+    assert.match(result.previewSvg, /<text x="4\.35"[^>]*>f_5\(x\) = x\+5<\/text>/);
+    assert.match(result.previewSvg, /<text x="8\.35"[^>]*>f_\{10\}\(x\) = x\+10<\/text>/);
+});
+
+test("UI exposes line width, hex color, compile, visibility and reorder controls", () => {
+    const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+    const cssSource = readFileSync(new URL("../src/index.scss", import.meta.url), "utf8");
+    assert.match(indexSource, /data-f2t="compile"/);
+    assert.match(indexSource, /siyuan-embed-tikz/);
+    assert.match(indexSource, /compilePluginMissing/);
+    assert.match(indexSource, /f2t-section-visibility/);
+    assert.match(indexSource, /f2t-eye-open/);
+    assert.match(indexSource, /f2t-eye-off/);
+    assert.match(indexSource, /f2t-drag-handle/);
+    assert.match(indexSource, /pointerdown/);
+    assert.match(indexSource, /cx="15" cy="9"/);
+    assert.match(indexSource, /f2t-line-width-range/);
+    assert.match(indexSource, /f2t-line-width-number/);
+    assert.match(indexSource, /f2t-color-hex/);
+    assert.doesNotMatch(indexSource, /f2t-color-value/);
+    assert.match(indexSource, /normalizeLineWidth/);
+    assert.match(indexSource, /hidden:/);
+    assert.match(indexSource, /GRAPH_STATE_VERSION = 3/);
+    assert.match(cssSource, /#dc2626/);
+    assert.match(cssSource, /\.f2t-compile[\s\S]*?#16a34a/);
+    assert.match(cssSource, /\.f2t-section-visibility[\s\S]*?#f59e0b/);
+
+    const en = JSON.parse(readFileSync(new URL("../src/i18n/en.json", import.meta.url), "utf8"));
+    const zh = JSON.parse(readFileSync(new URL("../src/i18n/zh-CN.json", import.meta.url), "utf8"));
+    assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort());
+    assert.equal(en.compile, "Compile");
+    assert.equal(en.lineWidthLabel, "Line width");
+    assert.ok(en.compilePluginMissing.includes("siyuan-embed-tikz"));
+    assert.ok(en.hideSection && en.showSection && en.dragToReorder && en.hexColorLabel);
+    assert.match(en.formulaPlaceholder, /x=1/);
+    assert.match(en.formulaPlaceholder, /\(2,3\)/);
+    assert.ok(zh.compile && zh.lineWidthLabel && zh.compilePluginMissing);
 });
 
 test("plugin metadata and READMEs include the logo and Spanish alternative", () => {

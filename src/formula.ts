@@ -8,10 +8,14 @@ export interface FormulaGraphOptions {
     showAxisNumbers: boolean;
     showReferenceLines: boolean;
     showFormula: boolean;
+    lineWidth?: number;
 }
 
 export type StrokeStyle = "solid" | "long-dash" | "short-dash" | "mixed-dash";
 export const DEFAULT_STROKE_STYLE: StrokeStyle = "solid";
+export const DEFAULT_LINE_WIDTH = 1.2;
+export const MIN_LINE_WIDTH = 0.2;
+export const MAX_LINE_WIDTH = 5;
 const STROKE_STYLE_PATTERNS: { [key: string]: string; } = {
     solid: "",
     "long-dash": "dash pattern=on 7pt off 3pt",
@@ -31,6 +35,9 @@ export interface FormulaSeriesOptions {
     previewColor?: string;
     showFormula: boolean;
     strokeStyle?: StrokeStyle;
+    lineWidth?: number;
+    visible?: boolean;
+    hidden?: boolean;
 }
 
 export interface MultiFormulaGraphOptions {
@@ -59,7 +66,7 @@ export interface FormulaGraphFailure {
 
 export type FormulaGraphResult = FormulaGraphSuccess | FormulaGraphFailure;
 
-export const MAX_FORMULAS = 5;
+export const MAX_FORMULAS = 15;
 export const DEFAULT_FORMULA_COLORS = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed"];
 export const DEFAULT_GRAPH_OPTIONS = {
     xMin: -10,
@@ -77,14 +84,25 @@ class FormulaError extends Error {
 
 type ExprNode =
     | { kind: "number"; value: number; }
-    | { kind: "variable"; }
+    | { kind: "variable"; name: "x" | "y"; }
     | { kind: "constant"; name: "pi" | "e"; }
     | { kind: "negate"; arg: ExprNode; }
     | { kind: "binary"; op: "+" | "-" | "*" | "/" | "^"; left: ExprNode; right: ExprNode; }
     | { kind: "call"; name: string; arg: ExprNode; base?: ExprNode; };
 
 interface Token {
-    kind: "number" | "ident" | "command" | "op" | "lparen" | "rparen" | "lbrace" | "rbrace" | "lbracket" | "rbracket";
+    kind:
+        | "number"
+        | "ident"
+        | "command"
+        | "op"
+        | "lparen"
+        | "rparen"
+        | "lbrace"
+        | "rbrace"
+        | "lbracket"
+        | "rbracket"
+        | "comma";
     value: string;
     num?: number;
 }
@@ -283,6 +301,11 @@ function tokenize(input: string): Token[] {
             index++;
             continue;
         }
+        if (char === ",") {
+            tokens.push({kind: "comma", value: char});
+            index++;
+            continue;
+        }
         if (char === "=") {
             throw new FormulaError("Unexpected '='. Enter a single expression of x, or an assignment such as y = x^2.");
         }
@@ -308,6 +331,21 @@ class Parser {
             throw new FormulaError(`Unexpected token "${this.peek().value}" in formula.`);
         }
         return node;
+    }
+
+    parsePoint(): { x: ExprNode; y: ExprNode; } {
+        if (this.tokens.length === 0) {
+            throw new FormulaError("Enter a point to plot.");
+        }
+        this.expect("lparen", 'A point must start with "(".');
+        const x = this.parseExpression();
+        this.expect("comma", 'Expected "," between point coordinates.');
+        const y = this.parseExpression();
+        this.expect("rparen", 'Missing closing ")" in point.');
+        if (!this.isAtEnd()) {
+            throw new FormulaError(`Unexpected token "${this.peek().value}" in point.`);
+        }
+        return {x, y};
     }
 
     private peek(): Token | null {
@@ -423,8 +461,8 @@ class Parser {
         }
         if (token.kind === "ident") {
             this.consume();
-            if (token.value === "x") {
-                return {kind: "variable"};
+            if (token.value === "x" || token.value === "y") {
+                return {kind: "variable", name: token.value};
             }
             if (token.value === "pi") {
                 return {kind: "constant", name: "pi"};
@@ -549,6 +587,73 @@ class Parser {
     }
 }
 
+function greatestCommonDivisor(a: number, b: number): number {
+    let x = Math.abs(a);
+    let y = Math.abs(b);
+    while (y) {
+        const remainder = x % y;
+        x = y;
+        y = remainder;
+    }
+    return x || 1;
+}
+
+function approximateRational(value: number, maxDenominator: number): { numerator: number; denominator: number; } | null {
+    if (!Number.isFinite(value)) {
+        return null;
+    }
+    if (Math.abs(value - Math.round(value)) <= 1e-12) {
+        return {numerator: Math.round(value), denominator: 1};
+    }
+    const sign = value < 0 ? -1 : 1;
+    const target = Math.abs(value);
+    let previousNumerator = 0;
+    let numerator = 1;
+    let previousDenominator = 1;
+    let denominator = 0;
+    let remainder = target;
+    for (let iteration = 0; iteration < 32; iteration++) {
+        const whole = Math.floor(remainder);
+        const nextNumerator = whole * numerator + previousNumerator;
+        const nextDenominator = whole * denominator + previousDenominator;
+        if (nextDenominator > maxDenominator) {
+            break;
+        }
+        if (Math.abs(nextNumerator / nextDenominator - target) <= 1e-10 * Math.max(1, target)) {
+            const divisor = greatestCommonDivisor(nextNumerator, nextDenominator);
+            return {numerator: sign * (nextNumerator / divisor), denominator: nextDenominator / divisor};
+        }
+        previousNumerator = numerator;
+        numerator = nextNumerator;
+        previousDenominator = denominator;
+        denominator = nextDenominator;
+        const fraction = remainder - whole;
+        if (fraction <= 1e-12) {
+            break;
+        }
+        remainder = 1 / fraction;
+    }
+    return null;
+}
+
+function realPower(base: number, exponent: number): number {
+    if (base === 0) {
+        return Math.pow(base, exponent);
+    }
+    if (base > 0) {
+        return Math.pow(base, exponent);
+    }
+    if (Math.abs(exponent - Math.round(exponent)) <= 1e-12) {
+        return Math.pow(base, Math.round(exponent));
+    }
+    const fraction = approximateRational(exponent, 100000);
+    if (!fraction || fraction.denominator % 2 === 0) {
+        return NaN;
+    }
+    const magnitude = Math.pow(-base, exponent);
+    return Math.abs(fraction.numerator) % 2 === 0 ? magnitude : -magnitude;
+}
+
 function evaluate(node: ExprNode, x: number): number {
     switch (node.kind) {
         case "number":
@@ -572,7 +677,7 @@ function evaluate(node: ExprNode, x: number): number {
                 case "/":
                     return left / right;
                 case "^":
-                    return Math.pow(left, right);
+                    return realPower(left, right);
             }
             return NaN;
         }
@@ -634,7 +739,84 @@ function evaluate(node: ExprNode, x: number): number {
     return NaN;
 }
 
-function prepareFormula(input: string): { expression: string; label: string; } {
+function normalizeLatexLogBases(input: string): string {
+    return input.replace(
+        /\\log_(?!\{)([+-]?(?:\\[A-Za-z]+(?:\{[^{}]*\})*|[0-9]+(?:\.[0-9]+)?|[A-Za-z]))/g,
+        (match, base: string) => {
+            if (/^[A-Za-z0-9]$/.test(base)) {
+                return match;
+            }
+            return `\\log_{${base}}`;
+        },
+    );
+}
+
+function isPointTokenExpression(tokens: Token[]): boolean {
+    if (tokens.length < 5 || tokens[0].kind !== "lparen" || tokens[tokens.length - 1].kind !== "rparen") {
+        return false;
+    }
+    let parens = 0;
+    let braces = 0;
+    let brackets = 0;
+    for (let index = 0; index < tokens.length; index++) {
+        const kind = tokens[index].kind;
+        if (kind === "lparen") {
+            parens++;
+        } else if (kind === "rparen") {
+            parens--;
+            if (parens === 0 && index !== tokens.length - 1) {
+                return false;
+            }
+        } else if (kind === "lbrace") {
+            braces++;
+        } else if (kind === "rbrace") {
+            braces--;
+        } else if (kind === "lbracket") {
+            brackets++;
+        } else if (kind === "rbracket") {
+            brackets--;
+        } else if (kind === "comma" && parens === 1 && braces === 0 && brackets === 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function validateVariables(node: ExprNode, allowed: "x" | "y" | null): void {
+    switch (node.kind) {
+        case "variable":
+            if (allowed && node.name === allowed) {
+                return;
+            }
+            if (allowed) {
+                throw new FormulaError(`Unsupported variable "${node.name}". Use ${allowed} as the variable.`);
+            }
+            throw new FormulaError(`Unsupported variable "${node.name}". Use a constant expression for coordinates.`);
+        case "negate":
+            validateVariables(node.arg, allowed);
+            return;
+        case "binary":
+            validateVariables(node.left, allowed);
+            validateVariables(node.right, allowed);
+            return;
+        case "call":
+            validateVariables(node.arg, allowed);
+            if (node.base) {
+                validateVariables(node.base, allowed);
+            }
+            return;
+    }
+}
+
+interface ParsedFormula {
+    kind: "functionX" | "functionY" | "point";
+    expression?: ExprNode;
+    point?: { x: ExprNode; y: ExprNode; };
+    expressionSource: string;
+    rawLabel: string;
+}
+
+function parseFormulaInput(input: string): ParsedFormula {
     let source = (input || "").trim();
     if (!source) {
         throw new FormulaError("Enter a LaTeX formula to plot.");
@@ -655,24 +837,60 @@ function prepareFormula(input: string): { expression: string; label: string; } {
 
     const firstEquals = source.indexOf("=");
     const lastEquals = source.lastIndexOf("=");
-    let leftSide = "";
-    let expression = source;
+    let kind: ParsedFormula["kind"] = "functionX";
+    let expressionSource = source;
     if (firstEquals >= 0) {
         if (firstEquals !== lastEquals) {
             throw new FormulaError("Only one '=' is supported. Enter a single function of x.");
         }
-        leftSide = source.slice(0, firstEquals).trim();
-        expression = source.slice(firstEquals + 1).trim();
-        if (!/^(?:y|f\s*\(\s*x\s*\)|g\s*\(\s*x\s*\)|h\s*\(\s*x\s*\))$/i.test(leftSide)) {
-            throw new FormulaError("Unsupported equation. Use y = ... or f(x) = ... with a function of x.");
-        }
-        if (!expression) {
+        const leftSide = source.slice(0, firstEquals).trim();
+        expressionSource = source.slice(firstEquals + 1).trim();
+        if (!expressionSource) {
             throw new FormulaError("Enter an expression after '='.");
         }
+        if (/^(?:y|f\s*\(\s*x\s*\)|g\s*\(\s*x\s*\)|h\s*\(\s*x\s*\))$/i.test(leftSide)) {
+            kind = "functionX";
+        } else if (/^x$/.test(leftSide)) {
+            kind = "functionY";
+        } else {
+            throw new FormulaError(
+                "Unsupported equation. Use y = ..., f(x) = ..., or x = ... with a function of the variable.",
+            );
+        }
+    } else {
+        const tokens = tokenize(source);
+        if (isPointTokenExpression(tokens)) {
+            const point = new Parser(tokens).parsePoint();
+            validateVariables(point.x, null);
+            validateVariables(point.y, null);
+            return {
+                kind: "point",
+                point,
+                expressionSource: source,
+                rawLabel: source,
+            };
+        }
     }
-    const normalizedLeft = leftSide.replace(/\s+/g, "");
-    const label = normalizedLeft ? `${normalizedLeft} = ${expression}` : `f(x) = ${expression}`;
-    return {expression, label};
+
+    const tokens = tokenize(expressionSource);
+    if (kind === "functionY") {
+        const expression = new Parser(tokens).parse();
+        validateVariables(expression, "y");
+        return {
+            kind,
+            expression,
+            expressionSource,
+            rawLabel: source,
+        };
+    }
+    const expression = new Parser(tokens).parse();
+    validateVariables(expression, "x");
+    return {
+        kind: "functionX",
+        expression,
+        expressionSource,
+        rawLabel: source,
+    };
 }
 
 function validateBounds(options: { xMin: number; xMax: number; yMin: number; yMax: number; }): void {
@@ -855,6 +1073,13 @@ function formatPreviewCoord(value: number): string {
     return String(rounded === 0 ? 0 : rounded);
 }
 
+function formatPreviewMetric(value: number): string {
+    if (!Number.isFinite(value)) {
+        return "0";
+    }
+    return String(Number(value.toFixed(4)));
+}
+
 function escapeXml(value: string): string {
     return value
         .replace(/&/g, "&amp;")
@@ -902,19 +1127,54 @@ function normalizeStrokeStyle(style: StrokeStyle | string | undefined): StrokeSt
     return DEFAULT_STROKE_STYLE;
 }
 
+export function normalizeLineWidth(value: unknown, fallback: number = DEFAULT_LINE_WIDTH): number {
+    if (typeof value === "string" && value.trim() === "") {
+        return fallback;
+    }
+    const numeric = typeof value === "number" ? value : Number(value);
+    if (!Number.isFinite(numeric)) {
+        return fallback;
+    }
+    const clamped = Math.min(MAX_LINE_WIDTH, Math.max(MIN_LINE_WIDTH, numeric));
+    return Number(clamped.toFixed(2));
+}
+
 interface PreparedSeries {
-    expression: ExprNode;
+    kind: "functionX" | "functionY" | "point";
+    expression?: ExprNode;
+    point?: { x: ExprNode; y: ExprNode; };
     label: string;
     color: string;
     previewColor: string;
     showFormula: boolean;
     strokeStyle: StrokeStyle;
+    lineWidth: number;
+}
+
+interface VisiblePoint {
+    x: number;
+    y: number;
+    canvas: CanvasPoint;
+}
+
+const LABEL_ROWS = 5;
+
+function labelPosition(index: number, width: number): { x: number; y: number; } {
+    return {
+        x: 0.35 + Math.floor(index / LABEL_ROWS) * (width / 3),
+        y: index % LABEL_ROWS,
+    };
+}
+
+function pointRadiusFor(lineWidth: number): number {
+    return normalizeLineWidth(lineWidth) * 2;
 }
 
 function buildPreviewSvg(params: {
     series: PreparedSeries[];
     options: MultiFormulaGraphOptions;
     seriesSegments: CanvasPoint[][][];
+    seriesPoints: (VisiblePoint | null)[];
     xTicks: number[];
     yTicks: number[];
     xStep: number;
@@ -928,6 +1188,7 @@ function buildPreviewSvg(params: {
         series,
         options,
         seriesSegments,
+        seriesPoints,
         xTicks,
         yTicks,
         xStep,
@@ -1025,26 +1286,37 @@ function buildPreviewSvg(params: {
         }
     }
     parts.push("</g>");
-    if (seriesSegments.some(segments => segments.length > 0)) {
+    const hasPreviewGeometry = seriesSegments.some(segments => segments.length > 0) ||
+        seriesPoints.some(point => Boolean(point));
+    if (hasPreviewGeometry) {
         parts.push("<g class=\"f2t-preview-curves\" clip-path=\"url(#f2t-preview-clip)\">");
         for (let index = 0; index < series.length; index++) {
             const segments = seriesSegments[index];
-            if (!segments || segments.length === 0) {
-                continue;
-            }
-            const pathData = segments.map(segment => {
-                return segment.map((point, pointIndex) => {
-                    return `${pointIndex === 0 ? "M" : "L"}${formatPreviewCoord(point.x)} ${
-                        formatPreviewCoord(toSvgY(point.y))
-                    }`;
+            if (segments && segments.length > 0) {
+                const pathData = segments.map(segment => {
+                    return segment.map((point, pointIndex) => {
+                        return `${pointIndex === 0 ? "M" : "L"}${formatPreviewCoord(point.x)} ${
+                            formatPreviewCoord(toSvgY(point.y))
+                        }`;
+                    }).join(" ");
                 }).join(" ");
-            }).join(" ");
-            const dashPattern = PREVIEW_DASH_PATTERNS[series[index].strokeStyle];
-            const dashAttribute = dashPattern ? ` stroke-dasharray="${dashPattern}"` : "";
-            parts.push(
-                `<path d="${pathData}" fill="none" stroke="#${series[index].previewColor}" ` +
-                    `stroke-width="0.042" stroke-linecap="round" stroke-linejoin="round"${dashAttribute}></path>`,
-            );
+                const dashPattern = PREVIEW_DASH_PATTERNS[series[index].strokeStyle];
+                const dashAttribute = dashPattern ? ` stroke-dasharray="${dashPattern}"` : "";
+                const strokeWidth = formatPreviewMetric(normalizeLineWidth(series[index].lineWidth) * 0.035);
+                parts.push(
+                    `<path d="${pathData}" fill="none" stroke="#${series[index].previewColor}" ` +
+                        `stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${dashAttribute}></path>`,
+                );
+            }
+            const visiblePoint = seriesPoints[index];
+            if (visiblePoint) {
+                const radius = formatPreviewMetric(pointRadiusFor(series[index].lineWidth) * 0.035);
+                parts.push(
+                    `<circle cx="${formatPreviewCoord(visiblePoint.canvas.x)}" cy="${
+                        formatPreviewCoord(toSvgY(visiblePoint.canvas.y))
+                    }" r="${radius}" fill="#${series[index].previewColor}"></circle>`,
+                );
+            }
         }
         parts.push("</g>");
     }
@@ -1054,9 +1326,12 @@ function buildPreviewSvg(params: {
         if (!series[index].showFormula) {
             continue;
         }
-        const labelY = 0.35 + labelIndex * 0.42;
+        const position = labelPosition(labelIndex, width);
+        const labelY = 0.35 + position.y * 0.42;
         labelParts.push(
-            `<text x="0.35" y="${formatPreviewCoord(labelY + 0.2)}" fill="#${series[index].previewColor}" ` +
+            `<text x="${formatPreviewCoord(position.x)}" y="${formatPreviewCoord(labelY + 0.2)}" fill="#${
+                series[index].previewColor
+            }" ` +
                 `font-size="0.26" font-style="italic" class="f2t-preview-formula-label">${
                     escapeXml(series[index].label)
                 }</text>`,
@@ -1136,23 +1411,100 @@ function renderTikZ(
         }
     }
 
-    const inRange = (value: number) => value >= options.yMin && value <= options.yMax;
-    const boundaryIntersection = (
-        from: { x: number; y: number; },
-        to: { x: number; y: number; },
-    ): CanvasPoint | null => {
-        const outside = inRange(from.y) ? to : from;
-        const boundaryY = outside.y < options.yMin ? options.yMin : options.yMax;
-        if (from.y === to.y) {
-            return null;
+    interface ParamSample {
+        t: number;
+        value: number;
+    }
+
+    const refineUndefinedTransition = (
+        undefinedT: number,
+        finiteT: number,
+        evaluateAt: (t: number) => number,
+        valueMin: number,
+        valueMax: number,
+    ): ParamSample[] => {
+        const refined: ParamSample[] = [];
+        const direction = finiteT - undefinedT;
+        const maxDepth = 42;
+        for (let depth = 1; depth <= maxDepth; depth++) {
+            const t = undefinedT + direction / Math.pow(2, depth);
+            const value = evaluateAt(t);
+            if (!Number.isFinite(value)) {
+                break;
+            }
+            refined.push({t, value});
+            if (value < valueMin || value > valueMax) {
+                break;
+            }
+            if (t === undefinedT) {
+                break;
+            }
         }
-        const t = (boundaryY - from.y) / (to.y - from.y);
-        if (!Number.isFinite(t) || t < 0 || t > 1) {
-            return null;
-        }
-        return {x: mapX(from.x + (to.x - from.x) * t), y: mapY(boundaryY)};
+        refined.sort((left, right) => left.t - right.t);
+        return refined;
     };
-    const sampleSeries = (expression: ExprNode): CanvasPoint[][] => {
+
+    const sampleParametric = (params: {
+        evaluateAt: (t: number) => number;
+        tMin: number;
+        tMax: number;
+        valueMin: number;
+        valueMax: number;
+        mapPoint: (t: number, value: number) => CanvasPoint;
+        mapValue: (value: number) => number;
+        jumpThreshold: number;
+    }): CanvasPoint[][] => {
+        const {
+            evaluateAt,
+            tMin,
+            tMax,
+            valueMin,
+            valueMax,
+            mapPoint,
+            mapValue,
+            jumpThreshold,
+        } = params;
+        const inValueRange = (value: number) => value >= valueMin && value <= valueMax;
+        const regular: ParamSample[] = [];
+        for (let i = 0; i <= samples; i++) {
+            const t = tMin + (tMax - tMin) * (i / samples);
+            regular.push({t, value: evaluateAt(t)});
+        }
+        const allSamples: ParamSample[] = [];
+        for (let i = 0; i < regular.length; i++) {
+            const currentSample = regular[i];
+            if (i > 0) {
+                const previousSample = regular[i - 1];
+                const previousFinite = Number.isFinite(previousSample.value);
+                const currentFinite = Number.isFinite(currentSample.value);
+                if (previousFinite !== currentFinite) {
+                    const undefinedSample = previousFinite ? currentSample : previousSample;
+                    const finiteSample = previousFinite ? previousSample : currentSample;
+                    allSamples.push(
+                        ...refineUndefinedTransition(
+                            undefinedSample.t,
+                            finiteSample.t,
+                            evaluateAt,
+                            valueMin,
+                            valueMax,
+                        ),
+                    );
+                }
+            }
+            allSamples.push(currentSample);
+        }
+        const boundaryIntersection = (from: ParamSample, to: ParamSample): CanvasPoint | null => {
+            if (from.value === to.value) {
+                return null;
+            }
+            const outside = inValueRange(from.value) ? to : from;
+            const boundaryValue = outside.value < valueMin ? valueMin : valueMax;
+            const fraction = (boundaryValue - from.value) / (to.value - from.value);
+            if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) {
+                return null;
+            }
+            return mapPoint(from.t + (to.t - from.t) * fraction, boundaryValue);
+        };
         const segments: CanvasPoint[][] = [];
         let current: CanvasPoint[] = [];
         const flush = () => {
@@ -1161,19 +1513,18 @@ function renderTikZ(
             }
             current = [];
         };
-        let previous: { x: number; y: number; } | null = null;
-        for (let i = 0; i <= samples; i++) {
-            const x = options.xMin + (options.xMax - options.xMin) * (i / samples);
-            const y = evaluate(expression, x);
-            if (!Number.isFinite(y)) {
+        let previous: ParamSample | null = null;
+        for (const sample of allSamples) {
+            const value = sample.value;
+            if (!Number.isFinite(value)) {
                 flush();
                 previous = null;
                 continue;
             }
-            if (inRange(y)) {
-                const point: CanvasPoint = {x: mapX(x), y: mapY(y)};
-                if (previous && !inRange(previous.y)) {
-                    const boundary = boundaryIntersection(previous, {x, y});
+            const point = mapPoint(sample.t, value);
+            if (inValueRange(value)) {
+                if (previous && !inValueRange(previous.value)) {
+                    const boundary = boundaryIntersection(previous, sample);
                     if (
                         boundary && current.length === 0 &&
                         (Math.abs(boundary.x - point.x) > 1e-9 || Math.abs(boundary.y - point.y) > 1e-9)
@@ -1181,15 +1532,14 @@ function renderTikZ(
                         current.push(boundary);
                     }
                 }
-                if (previous && inRange(previous.y) && current.length > 0) {
-                    const last = current[current.length - 1];
-                    if (Math.abs(point.y - last.y) > height * 0.65) {
+                if (previous && inValueRange(previous.value) && current.length > 0) {
+                    if (Math.abs(mapValue(value) - mapValue(previous.value)) > jumpThreshold) {
                         flush();
                     }
                 }
                 current.push(point);
-            } else if (previous && inRange(previous.y)) {
-                const boundary = boundaryIntersection(previous, {x, y});
+            } else if (previous && inValueRange(previous.value)) {
+                const boundary = boundaryIntersection(previous, sample);
                 if (boundary) {
                     const last = current[current.length - 1];
                     if (!last || Math.abs(boundary.x - last.x) > 1e-9 || Math.abs(boundary.y - last.y) > 1e-9) {
@@ -1198,41 +1548,105 @@ function renderTikZ(
                 }
                 flush();
             }
-            previous = {x, y};
+            previous = sample;
         }
         flush();
         return segments;
     };
 
-    const seriesSegments = series.map(item => sampleSeries(item.expression));
-    let hasVisibleCurve = false;
+    const sampleSeries = (item: PreparedSeries): CanvasPoint[][] => {
+        if (item.kind === "point" || !item.expression) {
+            return [];
+        }
+        const expression = item.expression;
+        if (item.kind === "functionY") {
+            return sampleParametric({
+                evaluateAt: y => evaluate(expression, y),
+                tMin: options.yMin,
+                tMax: options.yMax,
+                valueMin: options.xMin,
+                valueMax: options.xMax,
+                mapPoint: (y, x) => ({x: mapX(x), y: mapY(y)}),
+                mapValue: mapX,
+                jumpThreshold: width * 0.65,
+            });
+        }
+        return sampleParametric({
+            evaluateAt: x => evaluate(expression, x),
+            tMin: options.xMin,
+            tMax: options.xMax,
+            valueMin: options.yMin,
+            valueMax: options.yMax,
+            mapPoint: (x, y) => ({x: mapX(x), y: mapY(y)}),
+            mapValue: mapY,
+            jumpThreshold: height * 0.65,
+        });
+    };
+
+    const seriesSegments = series.map(item => sampleSeries(item));
+    const seriesPoints: (VisiblePoint | null)[] = series.map(item => {
+        if (item.kind !== "point" || !item.point) {
+            return null;
+        }
+        const x = evaluate(item.point.x, 0);
+        const y = evaluate(item.point.y, 0);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) {
+            return null;
+        }
+        if (x < options.xMin || x > options.xMax || y < options.yMin || y > options.yMax) {
+            return null;
+        }
+        return {x, y, canvas: {x: mapX(x), y: mapY(y)}};
+    });
+    let hasVisibleContent = seriesPoints.some(point => Boolean(point));
     const curveLines: string[] = [];
+    let curvesOpened = false;
     for (let seriesIndex = 0; seriesIndex < series.length; seriesIndex++) {
         const segments = seriesSegments[seriesIndex];
         if (segments.length === 0) {
             continue;
         }
-        if (!hasVisibleCurve) {
+        hasVisibleContent = true;
+        if (!curvesOpened) {
             curveLines.push("% Curves");
             curveLines.push("\\begin{scope}");
             curveLines.push(`\\clip (0,0) rectangle (${formatCoord(width)},${formatCoord(height)});`);
-            hasVisibleCurve = true;
+            curvesOpened = true;
         }
         const colorName = seriesIndex === 0 ? "plotcolor" : `plotcolor${seriesIndex + 1}`;
         const dashPattern = STROKE_STYLE_PATTERNS[series[seriesIndex].strokeStyle];
         const dashOption = dashPattern ? `, ${dashPattern}` : "";
+        const lineWidth = formatCoord(normalizeLineWidth(series[seriesIndex].lineWidth));
         for (const segment of segments) {
             const coords = segment.map(point => `(${formatCoord(point.x)},${formatCoord(point.y)})`);
-            curveLines.push(`\\draw[${colorName}, line width=1.2pt${dashOption}] plot coordinates {`);
+            curveLines.push(`\\draw[${colorName}, line width=${lineWidth}pt${dashOption}] plot coordinates {`);
             for (let i = 0; i < coords.length; i += 8) {
                 curveLines.push(`    ${coords.slice(i, i + 8).join(" ")}`);
             }
             curveLines.push("};");
         }
     }
-    if (hasVisibleCurve) {
+    if (curvesOpened) {
         curveLines.push("\\end{scope}");
         lines.push(...curveLines);
+    }
+    const pointLines: string[] = [];
+    for (let seriesIndex = 0; seriesIndex < series.length; seriesIndex++) {
+        const visiblePoint = seriesPoints[seriesIndex];
+        if (!visiblePoint) {
+            continue;
+        }
+        const colorName = seriesIndex === 0 ? "plotcolor" : `plotcolor${seriesIndex + 1}`;
+        const radius = formatCoord(pointRadiusFor(series[seriesIndex].lineWidth));
+        pointLines.push(
+            `\\fill[${colorName}] (${formatCoord(visiblePoint.canvas.x)},${
+                formatCoord(visiblePoint.canvas.y)
+            }) circle (${radius}pt);`,
+        );
+    }
+    if (pointLines.length > 0) {
+        lines.push("% Points");
+        lines.push(...pointLines);
     }
 
     const labelLines: string[] = [];
@@ -1242,10 +1656,11 @@ function renderTikZ(
             continue;
         }
         const colorName = seriesIndex === 0 ? "plotcolor" : `plotcolor${seriesIndex + 1}`;
-        const labelY = height - 0.35 - labelIndex * 0.42;
+        const position = labelPosition(labelIndex, width);
+        const labelY = height - 0.35 - position.y * 0.42;
         labelLines.push(
             `\\node[anchor=north west, inner sep=2pt, font=\\small, text=${colorName}] at ` +
-            `(${formatCoord(0.35)},${formatCoord(labelY)}) {$${series[seriesIndex].label}$};`,
+            `(${formatCoord(position.x)},${formatCoord(labelY)}) {$${series[seriesIndex].label}$};`,
         );
         labelIndex++;
     }
@@ -1275,6 +1690,7 @@ function renderTikZ(
         series,
         options,
         seriesSegments,
+        seriesPoints,
         xTicks,
         yTicks,
         xStep,
@@ -1286,7 +1702,7 @@ function renderTikZ(
     });
 
     let warning: string | undefined;
-    if (!hasVisibleCurve) {
+    if (!hasVisibleContent) {
         warning = "The curve has no visible points in the selected domain and range.";
     }
     return {tikz, previewSvg, warning};
@@ -1302,29 +1718,64 @@ export function convertFormulasToTikZ(options: MultiFormulaGraphOptions): Formul
         if (formulas.length > MAX_FORMULAS) {
             throw new FormulaError(`A maximum of ${MAX_FORMULAS} formulas is supported.`);
         }
-        const preparedSeries: PreparedSeries[] = [];
+        interface PendingSeries extends ParsedFormula {
+            color: string;
+            previewColor: string;
+            showFormula: boolean;
+            strokeStyle: StrokeStyle;
+            lineWidth: number;
+        }
+        const pendingSeries: PendingSeries[] = [];
         for (let index = 0; index < formulas.length; index++) {
             const entry = formulas[index];
+            if (entry && (entry.visible === false || entry.hidden === true)) {
+                continue;
+            }
             const formula = entry && typeof entry.formula === "string" ? entry.formula : "";
             if (!formula.trim()) {
                 continue;
             }
             try {
-                const prepared = prepareFormula(formula);
-                const tokens = tokenize(prepared.expression);
-                const expression = new Parser(tokens).parse();
-                preparedSeries.push({
-                    expression,
-                    label: prepared.label,
+                const parsed = parseFormulaInput(formula);
+                pendingSeries.push({
+                    ...parsed,
                     color: normalizeColor(entry.color),
                     previewColor: normalizeColor(entry.previewColor || entry.color),
                     showFormula: Boolean(entry.showFormula),
                     strokeStyle: normalizeStrokeStyle(entry.strokeStyle),
+                    lineWidth: normalizeLineWidth(entry.lineWidth),
                 });
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
                 throw new FormulaError(`Formula ${index + 1}: ${message}`);
             }
+        }
+        const preparedSeries: PreparedSeries[] = [];
+        let functionIndex = 0;
+        for (const pending of pendingSeries) {
+            let label: string;
+            if (pending.kind === "functionX") {
+                const functionName = functionIndex === 0
+                    ? "f(x)"
+                    : functionIndex < 10
+                    ? `f_${functionIndex}(x)`
+                    : `f_{${functionIndex}}(x)`;
+                label = `${functionName} = ${normalizeLatexLogBases(pending.expressionSource)}`;
+                functionIndex++;
+            } else {
+                label = normalizeLatexLogBases(pending.rawLabel);
+            }
+            preparedSeries.push({
+                kind: pending.kind,
+                expression: pending.expression,
+                point: pending.point,
+                label,
+                color: pending.color,
+                previewColor: pending.previewColor,
+                showFormula: pending.showFormula,
+                strokeStyle: pending.strokeStyle,
+                lineWidth: pending.lineWidth,
+            });
         }
         if (preparedSeries.length === 0) {
             throw new FormulaError("Enter a LaTeX formula to plot.");
@@ -1355,6 +1806,7 @@ export function convertFormulaToTikZ(options: FormulaGraphOptions): FormulaGraph
             formula: options.formula,
             color: options.color,
             showFormula: options.showFormula,
+            lineWidth: options.lineWidth,
         }],
         xMin: options.xMin,
         xMax: options.xMax,

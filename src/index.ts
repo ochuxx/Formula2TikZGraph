@@ -2,31 +2,52 @@ import {
     Dialog,
     Plugin,
     Protyle,
+    getActiveEditor,
     getFrontend,
     showMessage,
 } from "siyuan";
 import {
     DEFAULT_FORMULA_COLORS,
     DEFAULT_GRAPH_OPTIONS,
+    DEFAULT_LINE_WIDTH,
     DEFAULT_STROKE_STYLE,
     MAX_FORMULAS,
+    MAX_LINE_WIDTH,
+    MIN_LINE_WIDTH,
     convertFormulasToTikZ,
     invertHexColor,
+    normalizeLineWidth,
 } from "./formula";
 import type {StrokeStyle} from "./formula";
 import "./index.scss";
 
 const GRAPH_STATE_STORAGE = "formula2tikz-state";
-const GRAPH_STATE_VERSION = 2;
+const GRAPH_STATE_VERSION = 3;
 const STATE_SAVE_DELAY = 300;
 const VALID_STROKE_STYLES: StrokeStyle[] = ["solid", "long-dash", "short-dash", "mixed-dash"];
 const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+function normalizeHexColor(value: string): string | null {
+    let raw = (value || "").trim();
+    if (raw.charAt(0) === "#") {
+        raw = raw.slice(1);
+    }
+    if (/^[0-9a-fA-F]{3}$/.test(raw)) {
+        raw = raw.split("").map(char => char + char).join("");
+    }
+    if (!/^[0-9a-fA-F]{6}$/.test(raw)) {
+        return null;
+    }
+    return `#${raw.toLowerCase()}`;
+}
 
 interface StoredFormulaSection {
     formula: string;
     color: string;
     showFormula: boolean;
     strokeStyle: StrokeStyle;
+    lineWidth: number;
+    hidden: boolean;
 }
 
 interface StoredGraphState {
@@ -56,6 +77,8 @@ function createDefaultState(): StoredGraphState {
             color: DEFAULT_FORMULA_COLORS[0],
             showFormula: DEFAULT_GRAPH_OPTIONS.showFormula,
             strokeStyle: DEFAULT_STROKE_STYLE,
+            lineWidth: DEFAULT_LINE_WIDTH,
+            hidden: false,
         }],
     };
 }
@@ -103,8 +126,9 @@ function normalizeStoredState(raw: unknown): StoredGraphState {
         const item = entry && typeof entry === "object" ? entry as Record<string, unknown> : {};
         const formula = typeof item.formula === "string" ? item.formula : "";
         const colorValue = typeof item.color === "string" ? item.color.trim() : "";
-        const color = HEX_COLOR_PATTERN.test(colorValue)
-            ? colorValue.toLowerCase()
+        const normalizedColor = normalizeHexColor(colorValue);
+        const color = normalizedColor && HEX_COLOR_PATTERN.test(normalizedColor)
+            ? normalizedColor
             : DEFAULT_FORMULA_COLORS[formulas.length % DEFAULT_FORMULA_COLORS.length];
         const strokeStyle = typeof item.strokeStyle === "string" &&
                 VALID_STROKE_STYLES.indexOf(item.strokeStyle as StrokeStyle) >= 0
@@ -115,6 +139,8 @@ function normalizeStoredState(raw: unknown): StoredGraphState {
             color,
             showFormula: typeof item.showFormula === "boolean" ? item.showFormula : defaults.formulas[0].showFormula,
             strokeStyle,
+            lineWidth: normalizeLineWidth(item.lineWidth, DEFAULT_LINE_WIDTH),
+            hidden: typeof item.hidden === "boolean" ? item.hidden : false,
         });
     }
     if (formulas.length === 0) {
@@ -139,13 +165,19 @@ interface FormulaSectionRefs {
     block: HTMLDivElement;
     section: HTMLElement;
     titleElement: HTMLElement;
+    dragHandle: HTMLElement;
     removeButton: HTMLButtonElement;
+    visibilityButton: HTMLButtonElement;
     formulaInput: HTMLTextAreaElement;
     colorInput: HTMLInputElement;
-    colorValue: HTMLElement;
+    hexColorInput: HTMLInputElement;
     strokeStyle: StrokeStyle;
     strokeButtons: HTMLButtonElement[];
+    lineWidth: number;
+    lineWidthRange: HTMLInputElement;
+    lineWidthNumber: HTMLInputElement;
     showFormulaInput: HTMLInputElement;
+    hidden: boolean;
     addRow: HTMLElement;
     addButton: HTMLButtonElement;
 }
@@ -161,6 +193,8 @@ export default class Formula2TikZGraph extends Plugin {
     declare i18n: Record<string, string>;
     private dialog: Dialog | null = null;
     private copyTimer: ReturnType<typeof setTimeout> | null = null;
+    private compileTimer: ReturnType<typeof setTimeout> | null = null;
+    private compileBlockId: string | null = null;
     private isMobile = false;
     private disposed = false;
     private state: StoredGraphState | null = null;
@@ -207,14 +241,14 @@ export default class Formula2TikZGraph extends Plugin {
                 } catch (error) {
                     console.log(`[${this.name}] remove slash command failed:`, error);
                 }
-                void this.openDialog();
+                void this.openDialog(nodeElement?.dataset?.nodeId || null);
             },
         }];
 
         this.addCommand({
             langKey: "formulaToTikZ",
             callback: () => {
-                void this.openDialog();
+                void this.openDialog(this.findActiveBlockId());
             },
         });
     }
@@ -285,10 +319,65 @@ export default class Formula2TikZGraph extends Plugin {
         }
     }
 
+    private findActiveBlockId(): string | null {
+        try {
+            const activeEditor = getActiveEditor();
+            const protyle = activeEditor?.protyle;
+            if (protyle) {
+                const rootId = protyle.block?.rootID || protyle.block?.id;
+                const resolveBlock = (element: Element | null): string | null => {
+                    const block = element?.closest?.("[data-node-id]") as HTMLElement | null;
+                    const nodeId = block?.dataset?.nodeId;
+                    if (!nodeId || nodeId === rootId) {
+                        return null;
+                    }
+                    return nodeId;
+                };
+                const range = protyle.toolbar?.range;
+                if (range?.startContainer) {
+                    const node = range.startContainer;
+                    const element = node.nodeType === 1 ? node as Element : node.parentElement;
+                    const blockId = resolveBlock(element);
+                    if (blockId) {
+                        return blockId;
+                    }
+                }
+                if (protyle.selectElement) {
+                    const blockId = protyle.selectElement.dataset?.nodeId || resolveBlock(protyle.selectElement);
+                    if (blockId && blockId !== rootId) {
+                        return blockId;
+                    }
+                }
+                const selection = window.getSelection();
+                if (selection?.anchorNode) {
+                    const node = selection.anchorNode;
+                    const element = node.nodeType === 1 ? node as Element : node.parentElement;
+                    const blockId = resolveBlock(element);
+                    if (blockId) {
+                        return blockId;
+                    }
+                }
+                const selected = protyle.wysiwyg?.element?.querySelector(
+                    "[data-node-id].protyle-wysiwyg--select",
+                ) as HTMLElement | null;
+                if (selected?.dataset?.nodeId && selected.dataset.nodeId !== rootId) {
+                    return selected.dataset.nodeId;
+                }
+            }
+        } catch (error) {
+            console.log(`[${this.name}] find active block failed:`, error);
+        }
+        return null;
+    }
+
     private closeDialog() {
         if (this.copyTimer !== null) {
             clearTimeout(this.copyTimer);
             this.copyTimer = null;
+        }
+        if (this.compileTimer !== null) {
+            clearTimeout(this.compileTimer);
+            this.compileTimer = null;
         }
         void this.flushStateSave();
         const dialog = this.dialog;
@@ -302,7 +391,8 @@ export default class Formula2TikZGraph extends Plugin {
         }
     }
 
-    private async openDialog() {
+    private async openDialog(blockId?: string | null) {
+        this.compileBlockId = blockId || this.findActiveBlockId();
         const state = await this.ensureStateLoaded();
         if (this.disposed) {
             return;
@@ -310,6 +400,7 @@ export default class Formula2TikZGraph extends Plugin {
         this.closeDialog();
 
         const i18n = this.i18n;
+        const pluginName = this.name;
         const content = `
 <div class="b3-dialog__content f2t-content">
 <div class="f2t-root">
@@ -367,7 +458,10 @@ export default class Formula2TikZGraph extends Plugin {
     <section class="f2t-panel f2t-panel--output">
       <div class="f2t-output-header">
         <span class="f2t-label">${i18n.outputLabel}</span>
-        <button type="button" class="b3-button b3-button--outline f2t-copy" data-f2t="copy">${i18n.copy}</button>
+        <div class="f2t-output-actions">
+          <button type="button" class="b3-button b3-button--outline f2t-copy" data-f2t="copy">${i18n.copy}</button>
+          <button type="button" class="b3-button f2t-compile" data-f2t="compile">${i18n.compile}</button>
+        </div>
       </div>
       <pre class="f2t-output" tabindex="0"><code data-f2t="output"></code></pre>
       <div class="f2t-preview" data-f2t="preview" hidden>
@@ -391,6 +485,10 @@ export default class Formula2TikZGraph extends Plugin {
                         clearTimeout(this.copyTimer);
                         this.copyTimer = null;
                     }
+                    if (this.compileTimer !== null) {
+                        clearTimeout(this.compileTimer);
+                        this.compileTimer = null;
+                    }
                 }
                 void this.flushStateSave();
             },
@@ -410,6 +508,7 @@ export default class Formula2TikZGraph extends Plugin {
         const previewElement = query<HTMLElement>("preview");
         const previewCanvas = query<HTMLElement>("previewCanvas");
         const copyButton = query<HTMLButtonElement>("copy");
+        const compileButton = query<HTMLButtonElement>("compile");
         const invertColorButton = query<HTMLButtonElement>("invertColor");
         const xMinInput = query<HTMLInputElement>("xMin");
         const xMaxInput = query<HTMLInputElement>("xMax");
@@ -460,8 +559,19 @@ export default class Formula2TikZGraph extends Plugin {
                     color: section.colorInput.value,
                     showFormula: section.showFormulaInput.checked,
                     strokeStyle: section.strokeStyle,
+                    lineWidth: section.lineWidth,
+                    hidden: section.hidden,
                 })),
             };
+        };
+
+        const updateVisibilityButton = (section: FormulaSectionRefs) => {
+            section.block.classList.toggle("is-section-hidden", section.hidden);
+            section.visibilityButton.classList.toggle("is-hidden", section.hidden);
+            section.visibilityButton.setAttribute("aria-pressed", section.hidden ? "false" : "true");
+            const label = section.hidden ? i18n.showSection : i18n.hideSection;
+            section.visibilityButton.title = label;
+            section.visibilityButton.setAttribute("aria-label", label);
         };
 
         const update = () => {
@@ -471,31 +581,53 @@ export default class Formula2TikZGraph extends Plugin {
             invertColorButton.setAttribute("aria-pressed", invertForDarkMode ? "true" : "false");
             previewElement.classList.toggle("is-dark", invertForDarkMode);
             let hasFormula = false;
-            const formulas = sections.map(section => {
+            let hasVisibleFormula = false;
+            const formulas: {
+                formula: string;
+                color: string;
+                previewColor: string;
+                showFormula: boolean;
+                strokeStyle: StrokeStyle;
+                lineWidth: number;
+            }[] = [];
+            for (const section of sections) {
                 const selectedColor = section.colorInput.value;
                 const effectiveColor = invertForDarkMode ? invertHexColor(selectedColor) : selectedColor;
-                section.colorValue.textContent = effectiveColor.toUpperCase();
-                section.colorValue.title = invertForDarkMode
-                    ? `${selectedColor.toUpperCase()} -> ${effectiveColor.toUpperCase()}`
-                    : effectiveColor.toUpperCase();
                 const formula = section.formulaInput.value;
                 if (formula.trim()) {
                     hasFormula = true;
                 }
-                return {
+                if (section.hidden) {
+                    continue;
+                }
+                if (formula.trim()) {
+                    hasVisibleFormula = true;
+                }
+                formulas.push({
                     formula,
                     color: effectiveColor,
                     previewColor: selectedColor,
                     showFormula: section.showFormulaInput.checked,
                     strokeStyle: section.strokeStyle,
-                };
-            });
+                    lineWidth: section.lineWidth,
+                });
+            }
             if (!hasFormula) {
                 outputElement.textContent = "";
                 previewCanvas.innerHTML = "";
                 previewElement.hidden = true;
                 copyButton.disabled = true;
+                compileButton.disabled = true;
                 setMessage(i18n.formulaEmptyHint, "hint");
+                return;
+            }
+            if (!hasVisibleFormula) {
+                outputElement.textContent = "";
+                previewCanvas.innerHTML = "";
+                previewElement.hidden = true;
+                copyButton.disabled = true;
+                compileButton.disabled = true;
+                setMessage(i18n.allFormulasHidden, "hint");
                 return;
             }
             const result = convertFormulasToTikZ({
@@ -512,6 +644,7 @@ export default class Formula2TikZGraph extends Plugin {
                 previewCanvas.innerHTML = "";
                 previewElement.hidden = true;
                 copyButton.disabled = true;
+                compileButton.disabled = true;
                 setMessage(result.error, "error");
                 return;
             }
@@ -519,6 +652,7 @@ export default class Formula2TikZGraph extends Plugin {
             previewCanvas.innerHTML = result.previewSvg;
             previewElement.hidden = false;
             copyButton.disabled = false;
+            compileButton.disabled = false;
             setMessage(result.warning || "", result.warning ? "warning" : undefined);
         };
 
@@ -532,6 +666,7 @@ export default class Formula2TikZGraph extends Plugin {
                 section.addRow.style.display = index === sections.length - 1 ? "" : "none";
                 section.addButton.disabled = atMax;
                 section.addButton.title = atMax ? maxMessage : "";
+                updateVisibilityButton(section);
             });
         };
 
@@ -567,8 +702,13 @@ export default class Formula2TikZGraph extends Plugin {
             showFormula: boolean;
             formula: string;
             strokeStyle?: StrokeStyle;
+            lineWidth?: number;
+            hidden?: boolean;
         }): FormulaSectionRefs {
             const id = ++sectionId;
+            const initialColor = normalizeHexColor(initial.color) || DEFAULT_FORMULA_COLORS[0];
+            const initialLineWidth = normalizeLineWidth(initial.lineWidth, DEFAULT_LINE_WIDTH);
+            const initialHidden = Boolean(initial.hidden);
             const strokeButtonsHtml = STROKE_OPTIONS.map(option => {
                 const dash = option.dashArray ? ` stroke-dasharray="${option.dashArray}"` : "";
                 const label = i18n[option.labelKey];
@@ -583,9 +723,32 @@ export default class Formula2TikZGraph extends Plugin {
             block.className = "f2t-formula-block";
             block.innerHTML = `
 <div class="f2t-formula-section">
+  <div class="f2t-drag-handle" role="button" tabindex="0" aria-label="${i18n.dragToReorder}" title="${i18n.dragToReorder}">
+    <svg class="f2t-drag-icon" viewBox="0 0 18 12" aria-hidden="true">
+      <circle cx="3" cy="3" r="1.5"></circle>
+      <circle cx="9" cy="3" r="1.5"></circle>
+      <circle cx="15" cy="3" r="1.5"></circle>
+      <circle cx="3" cy="9" r="1.5"></circle>
+      <circle cx="9" cy="9" r="1.5"></circle>
+      <circle cx="15" cy="9" r="1.5"></circle>
+    </svg>
+  </div>
   <div class="f2t-section-header">
     <span class="f2t-section-title"></span>
-    <button type="button" class="b3-button b3-button--outline f2t-section-remove">${i18n.remove}</button>
+    <div class="f2t-section-actions">
+      <button type="button" class="b3-button b3-button--outline f2t-section-remove">${i18n.remove}</button>
+      <button type="button" class="b3-button b3-button--outline f2t-section-visibility" aria-pressed="true">
+        <svg class="f2t-eye-icon f2t-eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"></path>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
+        <svg class="f2t-eye-icon f2t-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"></path>
+          <circle cx="12" cy="12" r="3"></circle>
+          <line x1="3" y1="3" x2="21" y2="21"></line>
+        </svg>
+      </button>
+    </div>
   </div>
   <div class="f2t-field">
     <label class="f2t-label" for="f2t-formula-${id}">${i18n.formulaLabel}</label>
@@ -595,12 +758,26 @@ export default class Formula2TikZGraph extends Plugin {
   <div class="f2t-formula-options">
     <div class="f2t-color-row">
       <label class="f2t-label" for="f2t-color-${id}">${i18n.lineColorLabel}</label>
-      <input id="f2t-color-${id}" class="f2t-color-input" type="color" value="${initial.color}">
-      <code class="f2t-color-value"></code>
+      <input id="f2t-color-${id}" class="f2t-color-input" type="color" value="${initialColor}">
+      <input class="b3-text-field f2t-color-hex" type="text" value="${initialColor}" maxlength="7"
+        spellcheck="false" autocomplete="off" aria-label="${i18n.hexColorLabel}" placeholder="#2563eb">
     </div>
-    <div class="f2t-stroke-field">
-      <span class="f2t-label">${i18n.strokeStyleLabel}</span>
-      <div class="f2t-stroke-picker" role="radiogroup" aria-label="${i18n.strokeStyleLabel}">${strokeButtonsHtml}</div>
+    <div class="f2t-style-column">
+      <div class="f2t-stroke-field">
+        <span class="f2t-label">${i18n.strokeStyleLabel}</span>
+        <div class="f2t-stroke-picker" role="radiogroup" aria-label="${i18n.strokeStyleLabel}">${strokeButtonsHtml}</div>
+      </div>
+      <div class="f2t-line-width-field">
+        <label class="f2t-label" for="f2t-line-width-${id}">${i18n.lineWidthLabel}</label>
+        <div class="f2t-line-width-control">
+          <input id="f2t-line-width-${id}" class="f2t-line-width-range" type="range"
+            min="${MIN_LINE_WIDTH}" max="${MAX_LINE_WIDTH}" step="0.1" value="${initialLineWidth}">
+          <input class="b3-text-field f2t-line-width-number" type="number"
+            min="${MIN_LINE_WIDTH}" max="${MAX_LINE_WIDTH}" step="0.1" value="${initialLineWidth}"
+            aria-label="${i18n.lineWidthLabel}">
+          <span class="f2t-line-width-unit">pt</span>
+        </div>
+      </div>
     </div>
     <label class="f2t-check">
       <input type="checkbox" ${initial.showFormula ? "checked" : ""}>
@@ -614,12 +791,16 @@ export default class Formula2TikZGraph extends Plugin {
 
             const section = block.querySelector(".f2t-formula-section") as HTMLElement;
             const titleElement = block.querySelector(".f2t-section-title") as HTMLElement;
+            const dragHandle = block.querySelector(".f2t-drag-handle") as HTMLElement;
             const removeButton = block.querySelector(".f2t-section-remove") as HTMLButtonElement;
+            const visibilityButton = block.querySelector(".f2t-section-visibility") as HTMLButtonElement;
             const formulaInput = block.querySelector("textarea") as HTMLTextAreaElement;
             const colorInput = block.querySelector("input[type=color]") as HTMLInputElement;
-            const colorValue = block.querySelector(".f2t-color-value") as HTMLElement;
+            const hexColorInput = block.querySelector(".f2t-color-hex") as HTMLInputElement;
             const strokePicker = block.querySelector(".f2t-stroke-picker") as HTMLElement;
             const strokeButtons = Array.from(strokePicker.querySelectorAll(".f2t-stroke-option")) as HTMLButtonElement[];
+            const lineWidthRange = block.querySelector(".f2t-line-width-range") as HTMLInputElement;
+            const lineWidthNumber = block.querySelector(".f2t-line-width-number") as HTMLInputElement;
             const showFormulaInput = block.querySelector(".f2t-check input") as HTMLInputElement;
             const addRow = block.querySelector(".f2t-add-row") as HTMLElement;
             const addButton = block.querySelector(".f2t-add-another") as HTMLButtonElement;
@@ -629,13 +810,19 @@ export default class Formula2TikZGraph extends Plugin {
                 block,
                 section,
                 titleElement,
+                dragHandle,
                 removeButton,
+                visibilityButton,
                 formulaInput,
                 colorInput,
-                colorValue,
+                hexColorInput,
                 strokeStyle: initialStrokeStyle,
                 strokeButtons,
+                lineWidth: initialLineWidth,
+                lineWidthRange,
+                lineWidthNumber,
                 showFormulaInput,
+                hidden: initialHidden,
                 addRow,
                 addButton,
             };
@@ -648,6 +835,14 @@ export default class Formula2TikZGraph extends Plugin {
                     button.setAttribute("aria-checked", active ? "true" : "false");
                 }
             };
+            const applyLineWidth = (value: string | number, syncNumber: boolean) => {
+                const normalized = normalizeLineWidth(value, DEFAULT_LINE_WIDTH);
+                refs.lineWidth = normalized;
+                lineWidthRange.value = String(normalized);
+                if (syncNumber) {
+                    lineWidthNumber.value = String(normalized);
+                }
+            };
             for (const button of strokeButtons) {
                 button.addEventListener("click", () => {
                     setStrokeStyle(button.dataset.stroke as StrokeStyle);
@@ -655,9 +850,61 @@ export default class Formula2TikZGraph extends Plugin {
                 });
             }
             setStrokeStyle(initialStrokeStyle);
+            applyLineWidth(initialLineWidth, true);
+            updateVisibilityButton(refs);
             formulaInput.addEventListener("input", update);
-            colorInput.addEventListener("input", update);
-            colorInput.addEventListener("change", update);
+            colorInput.addEventListener("input", () => {
+                hexColorInput.value = colorInput.value;
+                hexColorInput.classList.remove("is-invalid");
+                update();
+            });
+            colorInput.addEventListener("change", () => {
+                hexColorInput.value = colorInput.value;
+                hexColorInput.classList.remove("is-invalid");
+                update();
+            });
+            hexColorInput.addEventListener("input", () => {
+                const normalized = normalizeHexColor(hexColorInput.value);
+                if (normalized) {
+                    colorInput.value = normalized;
+                    hexColorInput.classList.remove("is-invalid");
+                    update();
+                } else {
+                    hexColorInput.classList.add("is-invalid");
+                }
+            });
+            hexColorInput.addEventListener("change", () => {
+                const normalized = normalizeHexColor(hexColorInput.value);
+                if (normalized) {
+                    hexColorInput.value = normalized;
+                    colorInput.value = normalized;
+                    hexColorInput.classList.remove("is-invalid");
+                } else {
+                    hexColorInput.value = colorInput.value;
+                    hexColorInput.classList.remove("is-invalid");
+                }
+                update();
+            });
+            lineWidthRange.addEventListener("input", () => {
+                applyLineWidth(lineWidthRange.value, true);
+                update();
+            });
+            lineWidthNumber.addEventListener("input", () => {
+                if (lineWidthNumber.value.trim() === "") {
+                    return;
+                }
+                const parsed = Number(lineWidthNumber.value);
+                if (!Number.isFinite(parsed)) {
+                    return;
+                }
+                refs.lineWidth = normalizeLineWidth(parsed, DEFAULT_LINE_WIDTH);
+                lineWidthRange.value = String(refs.lineWidth);
+                update();
+            });
+            lineWidthNumber.addEventListener("change", () => {
+                applyLineWidth(lineWidthNumber.value, true);
+                update();
+            });
             showFormulaInput.addEventListener("input", update);
             showFormulaInput.addEventListener("change", update);
             addButton.addEventListener("click", () => {
@@ -665,6 +912,120 @@ export default class Formula2TikZGraph extends Plugin {
             });
             removeButton.addEventListener("click", () => {
                 removeFormulaSection(refs);
+            });
+            visibilityButton.addEventListener("click", () => {
+                refs.hidden = !refs.hidden;
+                updateVisibilityButton(refs);
+                update();
+            });
+
+            let dragPointerId: number | null = null;
+            let dragStartY = 0;
+            let dragActive = false;
+            const finishDrag = () => {
+                if (dragPointerId === null) {
+                    return;
+                }
+                const pointerId = dragPointerId;
+                dragPointerId = null;
+                try {
+                    dragHandle.releasePointerCapture(pointerId);
+                } catch (error) {
+                    console.log(`[${pluginName}] release pointer capture failed:`, error);
+                }
+                if (!dragActive) {
+                    return;
+                }
+                dragActive = false;
+                dragHandle.classList.remove("is-dragging");
+                refs.block.classList.remove("is-dragging");
+                formulaContainer.classList.remove("is-reordering");
+                const ordered: FormulaSectionRefs[] = [];
+                for (const element of Array.from(formulaContainer.children)) {
+                    if (!(element instanceof HTMLElement)) {
+                        continue;
+                    }
+                    const match = sections.find(item => item.block === element);
+                    if (match) {
+                        ordered.push(match);
+                    }
+                }
+                if (ordered.length === sections.length) {
+                    sections.splice(0, sections.length, ...ordered);
+                }
+                refreshSections();
+                update();
+            };
+            dragHandle.addEventListener("pointerdown", event => {
+                if (sections.length <= 1) {
+                    return;
+                }
+                if (event.pointerType === "mouse" && event.button !== 0) {
+                    return;
+                }
+                event.preventDefault();
+                dragPointerId = event.pointerId;
+                dragStartY = event.clientY;
+                dragActive = false;
+                try {
+                    dragHandle.setPointerCapture(event.pointerId);
+                } catch (error) {
+                    console.log(`[${pluginName}] set pointer capture failed:`, error);
+                }
+            });
+            dragHandle.addEventListener("pointermove", event => {
+                if (dragPointerId === null || event.pointerId !== dragPointerId) {
+                    return;
+                }
+                if (!dragActive) {
+                    if (Math.abs(event.clientY - dragStartY) < 4) {
+                        return;
+                    }
+                    dragActive = true;
+                    dragHandle.classList.add("is-dragging");
+                    refs.block.classList.add("is-dragging");
+                    formulaContainer.classList.add("is-reordering");
+                }
+                event.preventDefault();
+                let reference: HTMLElement | null = null;
+                for (const other of sections) {
+                    if (other === refs) {
+                        continue;
+                    }
+                    const rect = other.block.getBoundingClientRect();
+                    if (event.clientY < rect.top + rect.height / 2) {
+                        reference = other.block;
+                        break;
+                    }
+                }
+                if (reference === refs.block.nextElementSibling) {
+                    return;
+                }
+                formulaContainer.insertBefore(refs.block, reference);
+            });
+            dragHandle.addEventListener("pointerup", finishDrag);
+            dragHandle.addEventListener("pointercancel", finishDrag);
+            dragHandle.addEventListener("keydown", event => {
+                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+                    return;
+                }
+                const currentIndex = sections.indexOf(refs);
+                if (currentIndex < 0) {
+                    return;
+                }
+                const targetIndex = event.key === "ArrowUp" ? currentIndex - 1 : currentIndex + 1;
+                if (targetIndex < 0 || targetIndex >= sections.length) {
+                    return;
+                }
+                event.preventDefault();
+                sections.splice(currentIndex, 1);
+                sections.splice(targetIndex, 0, refs);
+                for (const item of sections) {
+                    formulaContainer.appendChild(item.block);
+                }
+                refreshSections();
+                update();
+                dragHandle.focus();
             });
             return refs;
         }
@@ -677,6 +1038,8 @@ export default class Formula2TikZGraph extends Plugin {
                 color: pickNextColor(),
                 showFormula: true,
                 formula: "",
+                lineWidth: DEFAULT_LINE_WIDTH,
+                hidden: false,
             });
             formulaContainer.appendChild(section.block);
             sections.push(section);
@@ -740,6 +1103,99 @@ export default class Formula2TikZGraph extends Plugin {
                     copyButton.textContent = i18n.copy;
                 }
             }, 1500);
+        });
+
+        compileButton.addEventListener("click", () => {
+            const text = outputElement.textContent || "";
+            if (!text) {
+                return;
+            }
+            const embedPlugin = this.app.plugins.find(plugin => plugin.name === "siyuan-embed-tikz") as unknown as {
+                newTikZImage?: (
+                    blockID: string,
+                    tikzCode: string,
+                    callback?: (imageInfo: { imageURL: string; tikzCode: string; }) => void,
+                ) => void;
+                openEditDialog?: (
+                    imageInfo: { imageURL: string; tikzCode: string; },
+                    autoCompile?: boolean,
+                    autoClose?: boolean,
+                ) => void;
+            } | undefined;
+            if (
+                !embedPlugin ||
+                typeof embedPlugin.newTikZImage !== "function" ||
+                typeof embedPlugin.openEditDialog !== "function"
+            ) {
+                const notice = i18n.compilePluginMissing;
+                setMessage(notice, "warning");
+                showMessage(notice, 8000, "error");
+                return;
+            }
+            const blockId = this.compileBlockId || this.findActiveBlockId();
+            if (!blockId) {
+                const notice = i18n.compileBlockMissing;
+                setMessage(notice, "warning");
+                showMessage(notice, 6000, "error");
+                return;
+            }
+            const newTikZImage = embedPlugin.newTikZImage.bind(embedPlugin);
+            const openEditDialog = embedPlugin.openEditDialog.bind(embedPlugin);
+            compileButton.disabled = true;
+            if (this.compileTimer !== null) {
+                clearTimeout(this.compileTimer);
+            }
+            let invoked = false;
+            this.compileTimer = setTimeout(() => {
+                this.compileTimer = null;
+                if (invoked) {
+                    return;
+                }
+                invoked = true;
+                if (compileButton.isConnected) {
+                    compileButton.disabled = false;
+                }
+                setMessage(i18n.compileFailed, "error");
+            }, 15000);
+            try {
+                newTikZImage(blockId, text, imageInfo => {
+                    if (invoked) {
+                        return;
+                    }
+                    invoked = true;
+                    if (this.compileTimer !== null) {
+                        clearTimeout(this.compileTimer);
+                        this.compileTimer = null;
+                    }
+                    if (!imageInfo) {
+                        if (compileButton.isConnected) {
+                            compileButton.disabled = false;
+                        }
+                        setMessage(i18n.compileFailed, "error");
+                        showMessage(i18n.compileFailed, 6000, "error");
+                        return;
+                    }
+                    if (this.dialog !== null) {
+                        this.closeDialog();
+                    }
+                    try {
+                        openEditDialog(imageInfo, true, true);
+                    } catch (error) {
+                        console.log(`[${this.name}] embed-tikz compile failed:`, error);
+                        showMessage(i18n.compileFailed, 6000, "error");
+                    }
+                });
+            } catch (error) {
+                invoked = true;
+                if (this.compileTimer !== null) {
+                    clearTimeout(this.compileTimer);
+                    this.compileTimer = null;
+                }
+                compileButton.disabled = false;
+                console.log(`[${this.name}] embed-tikz compile failed:`, error);
+                setMessage(i18n.compileFailed, "error");
+                showMessage(i18n.compileFailed, 6000, "error");
+            }
         });
 
         for (const formulaState of state.formulas) {
