@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.1
+
+* Replaced `preview.png` with the new Formula to TikZ dialog screenshot, adapted to 1024×768 while preserving the original aspect ratio.
+* Rebuilt `package.zip` with the updated marketplace preview.
+* Aligned package and plugin versions to `0.3.1`.
+
 ## v0.3.0
 
 * Added a per-section line width control below **Stroke style**.
